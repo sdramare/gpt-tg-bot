@@ -195,6 +195,10 @@ impl AppConfig {
         self,
         transport: impl FnOnce(String) -> T,
     ) -> TgBot<T, GtpClient, ThreadRng> {
+        let bot_id = self
+            .tg_token
+            .split_once(':')
+            .and_then(|(id, _)| id.parse::<i64>().ok());
         let tg_client = transport(self.tg_token);
 
         let gtp_client = GtpClient::new(
@@ -229,6 +233,7 @@ impl AppConfig {
             self.tg_bot_names,
         );
 
+        config.bot_id = bot_id;
         if let Some(heartbeat_interval) = self.heartbeat_interval {
             config.message_delay = heartbeat_interval;
         }
