@@ -37,6 +37,8 @@ pub struct Config {
     pub voice_enabled: bool,
     #[new(value = "std::time::Duration::from_secs(20)")]
     pub message_delay: Duration,
+    #[new(value = "None")]
+    pub bot_id: Option<i64>,
 }
 
 #[derive(Constructor)]
@@ -167,6 +169,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
             &chat,
             used_name,
             &self.config.tg_bot_allow_chats,
+            self.config.bot_id,
         ) {
             return Ok(());
         }
@@ -405,6 +408,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
             &message.chat,
             used_name,
             &self.config.tg_bot_allow_chats,
+            self.config.bot_id,
         )
     }
 
@@ -538,11 +542,14 @@ fn should_answer(
     chat: &Chat,
     used_name: Option<&str>,
     tg_bot_allow_chats: &[i64],
+    bot_id: Option<i64>,
 ) -> bool {
     (tg_bot_allow_chats.contains(&chat.id))
         && (chat.chat_type == PRIVATE_CHAT
             || used_name.is_some()
-            || reply_to_message.is_some_and(|reply| reply.from.is_bot))
+            || reply_to_message.is_some_and(|reply| {
+                reply.from.is_bot && Some(reply.from.id) == bot_id
+            }))
 }
 
 const KEYWORD: [char; 7] = ['п', 'о', 'д', 'у', 'м', 'а', 'й'];
@@ -657,10 +664,25 @@ mod tests {
             reply_to_message.as_deref(),
             &chat,
             used_name,
-            &tg_bot_allow_chats
+            &tg_bot_allow_chats,
+            None
         ));
     }
 
+    #[test]
+    fn reply_routing_checks_the_bot_id() {
+        let mut reply = build_public_message().unwrap();
+        let chat = create_public_message(None, None).chat;
+        let matches = |reply: &Message, id| {
+            should_answer(Some(reply), &chat, None, &[chat.id], id)
+        };
+        reply.from.id = 42;
+        assert!(!matches(&reply, Some(42)));
+        reply.from.is_bot = true;
+        assert!(!matches(&reply, Some(43)));
+        assert!(!matches(&reply, None));
+        assert!(matches(&reply, Some(42)));
+    }
     // test for should_answer function for negative case
     #[test]
     fn test_should_answer_negative() {
@@ -678,7 +700,8 @@ mod tests {
             reply_to_message.as_deref(),
             &chat,
             used_name,
-            &tg_bot_allow_chats
+            &tg_bot_allow_chats,
+            None
         ));
     }
 
