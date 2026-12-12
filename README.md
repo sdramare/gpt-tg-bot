@@ -73,10 +73,16 @@ AUTO_LEAVE_ENABLED=false
 
 ## Duplicate delivery
 
-Terraform provides `TG_UPDATE_TABLE` for Lambda. A conditional DynamoDB
-write claims an update for 24 hours before processing. Only IDs and expiry
-times are stored. Storage failures return HTTP 503. After a successful
-claim the bot favors avoiding duplicate replies over retrying failed work.
+Terraform provides `TG_UPDATE_TABLE` for Lambda. The bot skips DynamoDB
+for ignored messages. It selects a reply before claiming the update ID,
+then makes one conditional write before any Telegram or model calls.
+For group link replies, the update ID seeds the 30% reaction decision
+so that retries cannot turn a skipped link into a reply.
+
+Claims store only the update ID and a 24-hour expiry. A duplicate delivery
+can still incur a conditional write. Storage failures return HTTP 503.
+After a successful claim the bot favors avoiding duplicate replies over
+retrying failed work.
 Local debug modes do not require DynamoDB.
 
 ## Run

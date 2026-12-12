@@ -58,6 +58,23 @@ mod tests {
     use aws_sdk_dynamodb::config::{BehaviorVersion, Credentials, Region};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
+    impl UpdateClaims {
+        pub(crate) fn for_test(server: &MockServer) -> Self {
+            let config = aws_sdk_dynamodb::Config::builder()
+                .behavior_version(BehaviorVersion::latest())
+                .credentials_provider(Credentials::new(
+                    "test", "test", None, None, "test",
+                ))
+                .region(Region::new("us-east-1"))
+                .endpoint_url(server.uri())
+                .build();
+            Self {
+                client: Client::from_conf(config),
+                table: "updates".into(),
+            }
+        }
+    }
+
     async fn attempt(
         status: u16,
         body: &str,
@@ -72,18 +89,7 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        let config = aws_sdk_dynamodb::Config::builder()
-            .behavior_version(BehaviorVersion::latest())
-            .credentials_provider(Credentials::new(
-                "test", "test", None, None, "test",
-            ))
-            .region(Region::new("us-east-1"))
-            .endpoint_url(server.uri())
-            .build();
-        let claims = UpdateClaims {
-            client: Client::from_conf(config),
-            table: "updates".into(),
-        };
+        let claims = UpdateClaims::for_test(&server);
         let result = claims.claim(123).await;
         let requests = server.received_requests().await.unwrap();
         let data = requests[0].body_json::<serde_json::Value>().unwrap();

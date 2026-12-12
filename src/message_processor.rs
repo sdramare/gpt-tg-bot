@@ -10,8 +10,9 @@ use derive_more::Constructor;
 use derive_new::new;
 use dyn_fmt::AsStrFormatExt;
 use lambda_http::{Request, RequestPayloadExt};
-use rand::RngExt;
+use rand::rngs::SmallRng;
 use rand::seq::IndexedRandom;
+use rand::{RngExt, SeedableRng};
 use thiserror::Error;
 use tokio::time::{sleep, timeout};
 use tracing::{Instrument, error, info, instrument, warn};
@@ -26,6 +27,12 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(100);
 const NOTICE_TIMEOUT: Duration = Duration::from_secs(5);
 
 const VOICE_REPLY_THRESHOLD: i32 = 90;
+
+enum Reply<'a> {
+    Text { prompt: String, first_name: String },
+    Photo { caption: String, photo: PhotoSize },
+    Reaction(&'a str),
+}
 
 #[derive(new)]
 pub struct Config {
@@ -74,23 +81,36 @@ impl<TgClient: TelegramInteractor, GptClient: GptInteractor, R: RngExt>
         &self,
         message: Message,
     ) -> anyhow::Result<()> {
-        self.process_with_deadline(message, RESPONSE_TIMEOUT).await
+        self.process_update(message, None).await
     }
 
-    async fn process_with_deadline(
+    async fn process_update(
         &self,
         message: Message,
-        budget: Duration,
+        update_id: Option<i64>,
     ) -> anyhow::Result<()> {
-        let chat_id = message.chat.id;
-        let is_private = message.chat.is_private();
+        let Some((chat, reply)) = self.route(message, update_id) else {
+            return Ok(());
+        };
+
+        // Claim before any side effects, including heartbeats and timeouts.
+        if let (Some(id), Some(claims)) = (update_id, &self.config.claims)
+            && !claims.claim(id).await?
+        {
+            return Ok(());
+        }
+
+        let chat_id = chat.id;
+        let heartbeat =
+            chat.is_private() && self.config.message_delay < RESPONSE_TIMEOUT;
         let process = async {
             tokio::select! {
-                result = self.process_message_internal(message) => result,
-                _ = self.heartbeats(chat_id), if is_private && self.config.message_delay < budget => unreachable!(),
+                result = self.send_reply(chat, reply) => result,
+                _ = self.heartbeats(chat_id), if heartbeat => unreachable!(),
             }
         };
-        self.await_response(chat_id, budget, process).await
+        self.await_response(chat_id, RESPONSE_TIMEOUT, process)
+            .await
     }
 
     async fn await_response(
@@ -130,68 +150,94 @@ impl<TgClient: TelegramInteractor, GptClient: GptInteractor, R: RngExt>
         }
     }
 
-    async fn process_message_internal(
+    fn route(
         &self,
         message: Message,
-    ) -> anyhow::Result<()> {
-        if message.photo.is_some() {
-            return self.process_photo(message).await;
-        }
+        update_id: Option<i64>,
+    ) -> Option<(Chat, Reply<'_>)> {
+        let chat = message.chat;
+        let reply_to = message.reply_to_message.as_deref();
+        let (mut text, photo) = match message.photo {
+            Some(photos) => {
+                let photo = photos.into_iter().max_by_key(|p| p.file_size)?;
+                let caption = message
+                    .caption
+                    .unwrap_or_else(|| "Что на картинке?".into());
+                (caption, Some(photo))
+            }
+            None => (message.text?, None),
+        };
 
-        if let Some(text) = message.text {
-            self.process_text_update(
-                message.chat,
-                message.from.first_name,
-                message.reply_to_message,
-                text,
-            )
-            .await?;
-        }
-
-        Ok(())
-    }
-
-    async fn process_text_update(
-        &self,
-        chat: Chat,
-        from_first_name: String,
-        reply_to_message: Option<Box<Message>>,
-        text: String,
-    ) -> anyhow::Result<()> {
-        if text.contains("https://")
-            && self.config.tg_bot_allow_chats.contains(&chat.id)
+        // A group link reply can trigger a canned reaction without a mention.
+        if photo.is_none()
             && !chat.is_private()
-            && reply_to_message.is_some()
+            && reply_to.is_some()
+            && text.contains("https://")
+            && self.config.tg_bot_allow_chats.contains(&chat.id)
         {
-            self.dummy_reaction(chat.id).await?;
-            return Ok(());
+            // Keep the 30% decision stable if Telegram redelivers the update.
+            let answer = match update_id {
+                Some(id) => {
+                    self.random_answer(&mut SmallRng::seed_from_u64(id as u64))
+                }
+                None => self.random_answer(&mut (self.rng)()),
+            }?;
+            return Some((chat, Reply::Reaction(answer)));
         }
 
         let used_name = self.find_bot_name(&text);
-
         if !should_answer(
-            reply_to_message.as_deref(),
+            reply_to,
             &chat,
             used_name,
             &self.config.tg_bot_allow_chats,
             self.config.bot_id,
         ) {
-            return Ok(());
+            return None;
         }
 
-        let text = if let Some(name) = used_name {
-            if let Some(rest) = text.strip_prefix(name) {
-                rest.to_string()
-            } else {
-                text
+        let reply = if let Some(photo) = photo {
+            Reply::Photo {
+                caption: text,
+                photo,
             }
         } else {
-            text
+            if let Some(name) = used_name {
+                text.drain(..name.len());
+            }
+            Reply::Text {
+                prompt: text,
+                first_name: message.from.first_name,
+            }
         };
+        Some((chat, reply))
+    }
 
-        let first_name = self.resolve_first_name(from_first_name);
-
-        self.respond(chat, text, first_name).await
+    async fn send_reply(
+        &self,
+        chat: Chat,
+        reply: Reply<'_>,
+    ) -> anyhow::Result<()> {
+        match reply {
+            Reply::Text { prompt, first_name } => {
+                self.respond(chat, prompt, self.resolve_first_name(first_name))
+                    .await
+            }
+            Reply::Photo { caption, photo } => {
+                info!("photo request");
+                let photo_url =
+                    self.tg_client.get_file_url(&photo.file_id).await?;
+                let result = self
+                    .get_image_completion_result(&chat, caption, photo_url)
+                    .await;
+                self.send_image_response(&chat, result).await
+            }
+            Reply::Reaction(answer) => {
+                self.tg_client
+                    .send_message(chat.id, answer, Some("MarkdownV2"))
+                    .await
+            }
+        }
     }
 
     fn find_bot_name<'a>(&'a self, text: &str) -> Option<&'a str> {
@@ -364,64 +410,6 @@ impl<TgClient: TelegramInteractor, GptClient: GptInteractor, R: RngExt>
         }
     }
 
-    async fn process_photo(&self, message: Message) -> anyhow::Result<()> {
-        let (text, used_name) = self.extract_caption_and_used_name(&message);
-
-        if self.should_process_photo(&message, used_name) {
-            let Some(photo) = message.photo.and_then(|photos| {
-                photos.into_iter().max_by_key(|x| x.file_size)
-            }) else {
-                return Ok(());
-            };
-
-            info!("photo request");
-            let photo_url = self.get_photo_url(&photo).await?;
-
-            let result = self
-                .get_image_completion_result(&message.chat, text, photo_url)
-                .await;
-
-            self.send_image_response(&message.chat, result).await?;
-        }
-
-        Ok(())
-    }
-
-    fn extract_caption_and_used_name(
-        &self,
-        message: &Message,
-    ) -> (String, Option<&str>) {
-        let text = message
-            .caption
-            .clone()
-            .unwrap_or("Что на картинке?".to_string());
-        let used_name = self
-            .config
-            .tg_bot_names
-            .iter()
-            .map(String::as_str)
-            .find(|&name| text.starts_with(name));
-        (text, used_name)
-    }
-
-    fn should_process_photo(
-        &self,
-        message: &Message,
-        used_name: Option<&str>,
-    ) -> bool {
-        should_answer(
-            message.reply_to_message.as_deref(),
-            &message.chat,
-            used_name,
-            &self.config.tg_bot_allow_chats,
-            self.config.bot_id,
-        )
-    }
-
-    async fn get_photo_url(&self, photo: &PhotoSize) -> anyhow::Result<String> {
-        self.tg_client.get_file_url(&photo.file_id).await
-    }
-
     async fn get_image_completion_result(
         &self,
         chat: &Chat,
@@ -489,29 +477,11 @@ impl<TgClient: TelegramInteractor, GptClient: GptInteractor, R: RngExt>
         rng.random_range(0..100)
     }
 
-    fn get_random_answer(&self) -> Option<&str> {
-        let mut rng = (self.rng)();
-        let num = rng.random_range(0..100);
-        if num < 30 {
-            self.config
-                .dummy_answers
-                .choose(&mut rng)
-                .map(String::as_str)
-        } else {
-            None
+    fn random_answer(&self, rng: &mut impl RngExt) -> Option<&str> {
+        if rng.random_range(0..100) >= 30 {
+            return None;
         }
-    }
-
-    async fn dummy_reaction(&self, chat_id: i64) -> anyhow::Result<()> {
-        let Some(answer) = self.get_random_answer() else {
-            return Ok(());
-        };
-
-        self.tg_client
-            .send_message(chat_id, answer, "MarkdownV2".into())
-            .await?;
-
-        Ok(())
+        self.config.dummy_answers.choose(rng).map(String::as_str)
     }
 }
 
@@ -530,15 +500,7 @@ impl<TgClient: TelegramInteractor, GptClient: GptInteractor, R: RngExt>
                     return Ok(());
                 }
 
-                if !self.config.tg_bot_allow_chats.contains(&message.chat.id) {
-                    return Ok(());
-                }
-                if let Some(claims) = &self.config.claims
-                    && !claims.claim(update_id).await?
-                {
-                    return Ok(());
-                }
-                self.process_message(message).await?;
+                self.process_update(message, Some(update_id)).await?;
             }
         };
 
@@ -626,6 +588,11 @@ mod tests {
     use mockall::mock;
     use mockall::predicate::{always, eq};
     use rand::TryRng;
+    use serde_json::json;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    use crate::event_handler::EventHandler;
+    use crate::update_claims::{ClaimUnavailable, UpdateClaims};
 
     use super::{contains_smart_keyword, prefix_table};
     use crate::gpt_client::{CompletionResult, MockGptInteractor};
@@ -712,6 +679,144 @@ mod tests {
             &tg_bot_allow_chats,
             None
         ));
+    }
+
+    fn event(id: i64, fields: serde_json::Value) -> lambda_http::Request {
+        let mut message = json!({
+            "message_id": 1,
+            "date": Utc::now().timestamp(),
+            "chat": {"id": 123, "type": "group"},
+            "from": {"id": 1, "is_bot": false, "first_name": "Bob"}
+        });
+        message
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        lambda_http::http::Request::builder()
+            .header("content-type", "application/json")
+            .body(
+                json!({"update_id": id, "message": message})
+                    .to_string()
+                    .into(),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn ignored_webhooks_make_no_dynamodb_requests() {
+        let server = MockServer::start().await;
+        let bot = create_bot(
+            MockTelegramInteractor::new(),
+            MockGptInteractor::new(),
+            MockGptInteractor::new(),
+        )
+        .with_claims(UpdateClaims::for_test(&server));
+        for fields in [
+            json!({"text":"ordinary conversation"}),
+            json!({"text":"https://example.com"}),
+            json!({"photo":[{"file_id":"id","file_size":42}]}),
+            json!({"photo":[], "caption":"bot_name photo"}),
+            json!({"sticker":{}}),
+            json!({"text":"bot_name hi","date":0}),
+            json!({"text":"bot_name hi","chat":{"id":456,"type":"private"}}),
+        ] {
+            bot.process_event(&event(42, fields)).await.unwrap();
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn redelivery_claims_the_same_id_and_replies_only_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "__type":"ConditionalCheckFailedException"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut public = MockGptInteractor::new();
+        public
+            .expect_get_completion()
+            .once()
+            .returning(|_, _| Ok(CompletionResult::Text("ok".into())));
+        let mut tg = MockTelegramInteractor::new();
+        tg.expect_send_message().once().returning(|_, _, _| Ok(()));
+        let bot = create_bot(tg, MockGptInteractor::new(), public)
+            .with_claims(UpdateClaims::for_test(&server));
+        let request = event(77, json!({"text":"bot_name hello"}));
+        bot.process_event(&request).await.unwrap();
+        bot.process_event(&request).await.unwrap();
+        for req in server.received_requests().await.unwrap() {
+            let item = req.body_json::<serde_json::Value>().unwrap();
+            assert_eq!(item["Item"]["update_id"]["N"], "77");
+        }
+    }
+
+    #[tokio::test]
+    async fn claim_failure_prevents_photo_download_and_private_completion() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "__type":"AccessDeniedException"
+            })))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let bot = create_bot(
+            MockTelegramInteractor::new(),
+            MockGptInteractor::new(),
+            MockGptInteractor::new(),
+        )
+        .with_claims(UpdateClaims::for_test(&server));
+        for fields in [
+            json!({"caption":"bot_name photo", "photo":[{"file_id":"id","file_size":5}]}),
+            json!({"text":"hello","chat":{"id":123,"type":"private"}}),
+        ] {
+            let err = bot.process_event(&event(42, fields)).await.unwrap_err();
+            assert!(err.is::<ClaimUnavailable>());
+        }
+    }
+
+    #[tokio::test]
+    async fn only_selected_link_reactions_are_claimed() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "__type":"ConditionalCheckFailedException"
+            })))
+            .mount(&server)
+            .await;
+        let bot = create_bot(
+            MockTelegramInteractor::new(),
+            MockGptInteractor::new(),
+            MockGptInteractor::new(),
+        )
+        .with_claims(UpdateClaims::for_test(&server));
+        let link = || {
+            let mut msg =
+                create_public_message(Some("https://example.com".into()), None);
+            msg.reply_to_message = build_public_message();
+            msg
+        };
+        // Exercise both decisions without depending on a specific RNG sequence.
+        for selected in [false, true] {
+            let id = (1..100)
+                .find(|&id| bot.route(link(), Some(id)).is_some() == selected)
+                .unwrap();
+            for _ in 0..2 {
+                bot.process_update(link(), Some(id)).await.unwrap();
+            }
+            let count = server.received_requests().await.unwrap().len();
+            assert_eq!(count, if selected { 2 } else { 0 });
+        }
     }
 
     //test for process_message function
