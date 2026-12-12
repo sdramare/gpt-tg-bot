@@ -159,7 +159,7 @@ pub enum CompletionResult {
 }
 
 #[derive(Debug)]
-pub struct GtpClient {
+pub struct GptClient {
     token: String,
     model: String,
     voice: String,
@@ -230,7 +230,7 @@ fn make_generate_image_tool() -> Tool {
     }
 }
 
-impl GtpClient {
+impl GptClient {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         api_url: &str,
@@ -253,7 +253,7 @@ impl GtpClient {
             }]
         };
 
-        GtpClient {
+        GptClient {
             token: token.into(),
             model: model.into(),
             voice: voice.into(),
@@ -614,7 +614,7 @@ impl GtpClient {
     }
 }
 
-impl GtpInteractor for GtpClient {
+impl GptInteractor for GptClient {
     async fn get_completion(
         &self,
         user_id: i64,
@@ -685,7 +685,7 @@ impl GtpInteractor for GtpClient {
 }
 
 #[cfg_attr(test, automock)]
-pub trait GtpInteractor {
+pub trait GptInteractor {
     async fn get_completion(
         &self,
         user_id: i64,
@@ -762,7 +762,7 @@ mod tests {
         let chat_url = format!("{}/v1/chat/completions", mock_server.uri());
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
-        let client = GtpClient {
+        let client = GptClient {
             token: "test-token".into(),
             model: "test-model".into(),
             voice: "test-voice".into(),
@@ -790,7 +790,7 @@ mod tests {
 
     #[test]
     fn history_expires_and_keeps_only_bounded_complete_turns() {
-        let client = GtpClient::new(
+        let client = GptClient::new(
             "unused",
             "fast",
             "smart",
@@ -859,7 +859,7 @@ mod tests {
         let chat_url = format!("{}/v1/chat/completions", mock_server.uri());
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
-        let client = GtpClient {
+        let client = GptClient {
             token: "test-token".into(),
             model: "test-model".into(),
             voice: "test-voice".into(),
@@ -974,7 +974,7 @@ mod tests {
         let chat_url = format!("{}/v1/chat/completions", mock_server.uri());
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
-        let client = GtpClient {
+        let client = GptClient {
             token: "test-token".into(),
             model: "test-model".into(),
             voice: "test-voice".into(),
@@ -1090,7 +1090,7 @@ mod tests {
         let chat_url = format!("{}/v1/chat/completions", mock_server.uri());
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
-        let client = GtpClient {
+        let client = GptClient {
             token: "test-token".into(),
             model: "test-model".into(),
             voice: "test-voice".into(),
@@ -1171,7 +1171,7 @@ mod tests {
 
         let api_url = format!("{}/v1", mock_server.uri());
 
-        let client = GtpClient::new(
+        let client = GptClient::new(
             &api_url,
             "test-model",
             "test-smart-model",
@@ -1273,7 +1273,7 @@ mod tests {
         let chat_url = format!("{}/v1/chat/completions", mock_server.uri());
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
-        let client = GtpClient {
+        let client = GptClient {
             token: "test-token".into(),
             model: "test-model".into(),
             voice: "test-voice".into(),
@@ -1313,7 +1313,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
-        let client = GtpClient::new(
+        let client = GptClient::new(
             "unused",
             "model",
             "smart",

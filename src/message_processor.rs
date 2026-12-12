@@ -14,7 +14,7 @@ use tokio::time::{sleep, timeout};
 use tracing::{Instrument, error, info, instrument, warn};
 
 use crate::event_handler::EventHandler;
-use crate::gpt_client::{CompletionResult, GtpInteractor};
+use crate::gpt_client::{CompletionResult, GptInteractor};
 use crate::tg_client::{
     Chat, Message, PRIVATE_CHAT, PhotoSize, TelegramInteractor, Update,
 };
@@ -46,18 +46,18 @@ pub struct Config {
 #[derive(Constructor)]
 pub struct TgBot<
     TgClient: TelegramInteractor,
-    GtpClient: GtpInteractor,
+    GptClient: GptInteractor,
     R: RngExt,
 > {
-    gtp_client: GtpClient,
-    private_gtp_client: GtpClient,
+    gpt_client: GptClient,
+    private_gpt_client: GptClient,
     tg_client: TgClient,
     config: Config,
     rng: fn() -> R,
 }
 
-impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
-    TgBot<TgClient, GtpClient, R>
+impl<TgClient: TelegramInteractor, GptClient: GptInteractor, R: RngExt>
+    TgBot<TgClient, GptClient, R>
 {
     pub fn with_claims(
         mut self,
@@ -287,12 +287,12 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
 
         if chat.is_private() && contains_smart_keyword(&text) {
             info!("smart completion");
-            self.gtp_client(chat)
+            self.gpt_client(chat)
                 .get_smart_completion(chat.id, text)
                 .in_current_span()
                 .await
         } else {
-            self.gtp_client(chat)
+            self.gpt_client(chat)
                 .get_completion(chat.id, text)
                 .in_current_span()
                 .await
@@ -326,7 +326,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
             let num = self.get_random_number();
             if self.config.voice_enabled && num >= VOICE_REPLY_THRESHOLD {
                 let audio = self
-                    .gtp_client(chat)
+                    .gpt_client(chat)
                     .get_audio(result)
                     .in_current_span()
                     .await?;
@@ -353,11 +353,11 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         Ok(())
     }
 
-    fn gtp_client(&self, chat: &Chat) -> &GtpClient {
+    fn gpt_client(&self, chat: &Chat) -> &GptClient {
         if chat.is_private() {
-            &self.private_gtp_client
+            &self.private_gpt_client
         } else {
-            &self.gtp_client
+            &self.gpt_client
         }
     }
 
@@ -427,11 +427,11 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
     ) -> anyhow::Result<CompletionResult> {
         if chat.is_private() && contains_smart_keyword(&text) {
             info!("smart completion");
-            self.gtp_client(chat)
+            self.gpt_client(chat)
                 .get_image_smart_completion(chat.id, text, photo_url)
                 .await
         } else {
-            self.gtp_client(chat)
+            self.gpt_client(chat)
                 .get_image_completion(chat.id, text, photo_url)
                 .await
         }
@@ -512,8 +512,8 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
     }
 }
 
-impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
-    EventHandler for TgBot<TgClient, GtpClient, R>
+impl<TgClient: TelegramInteractor, GptClient: GptInteractor, R: RngExt>
+    EventHandler for TgBot<TgClient, GptClient, R>
 {
     async fn process_event(&self, event: &Request) -> anyhow::Result<()> {
         let update: Option<Update> = event.payload()?;
@@ -625,7 +625,7 @@ mod tests {
     use rand::TryRng;
 
     use super::{contains_smart_keyword, prefix_table};
-    use crate::gpt_client::{CompletionResult, MockGtpInteractor};
+    use crate::gpt_client::{CompletionResult, MockGptInteractor};
     use crate::tg_client::{
         Chat, Message, MockTelegramInteractor, PRIVATE_CHAT, PhotoSize, User,
     };
@@ -716,10 +716,10 @@ mod tests {
     async fn test_process_message() {
         let message = build_public_message().unwrap();
         let mut tg_client = MockTelegramInteractor::new();
-        let private_gtp_client = MockGtpInteractor::new();
-        let mut public_gtp_client = MockGtpInteractor::new();
+        let private_gpt_client = MockGptInteractor::new();
+        let mut public_gpt_client = MockGptInteractor::new();
 
-        public_gtp_client
+        public_gpt_client
             .expect_get_completion()
             .times(1)
             .with(eq(0), eq("Call me Bob.  Hello".to_string()))
@@ -734,8 +734,8 @@ mod tests {
             .returning(|_, _, _| Ok(()));
 
         let bot = TgBot::new(
-            public_gtp_client,
-            private_gtp_client,
+            public_gpt_client,
+            private_gpt_client,
             tg_client,
             build_test_config(),
             || build_rng(50),
@@ -752,7 +752,7 @@ mod tests {
             .once()
             .returning(|_, _, _| Ok(()));
         let bot =
-            create_bot(tg, MockGtpInteractor::new(), MockGtpInteractor::new());
+            create_bot(tg, MockGptInteractor::new(), MockGptInteractor::new());
         let err = bot
             .await_response(
                 123,
@@ -789,14 +789,14 @@ mod tests {
 
     #[tokio::test]
     async fn group_completion_errors_reach_the_caller() {
-        let mut public = MockGtpInteractor::new();
+        let mut public = MockGptInteractor::new();
         public
             .expect_get_completion()
             .once()
             .returning(|_, _| Err(anyhow::anyhow!("upstream failure")));
         let bot = create_bot(
             MockTelegramInteractor::new(),
-            MockGtpInteractor::new(),
+            MockGptInteractor::new(),
             public,
         );
         let message =
@@ -808,8 +808,8 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_with_photo() {
         let mut tg_client = MockTelegramInteractor::new();
-        let mut gtp_client = MockGtpInteractor::new();
-        let public_gtp_client = MockGtpInteractor::new();
+        let mut gpt_client = MockGptInteractor::new();
+        let public_gpt_client = MockGptInteractor::new();
 
         tg_client
             .expect_get_file_url()
@@ -817,7 +817,7 @@ mod tests {
             .with(eq("file_id"))
             .returning(|_| Ok("url".to_string()));
 
-        gtp_client
+        gpt_client
             .expect_get_image_completion()
             .times(1)
             .with(
@@ -835,7 +835,7 @@ mod tests {
             .with(eq(123), eq("Red image"), eq(Some("MarkdownV2")))
             .returning(|_, _, _| Ok(()));
 
-        let bot = create_bot(tg_client, gtp_client, public_gtp_client);
+        let bot = create_bot(tg_client, gpt_client, public_gpt_client);
         let message = create_private_message(
             None,
             Some(vec![PhotoSize {
@@ -857,12 +857,12 @@ mod tests {
             .with(eq(123), eq(vec![7]))
             .once()
             .returning(|_, _| Ok(()));
-        let mut private = MockGtpInteractor::new();
+        let mut private = MockGptInteractor::new();
         private
             .expect_get_image_smart_completion()
             .once()
             .returning(|_, _, _| Ok(CompletionResult::Image(vec![7])));
-        let bot = create_bot(tg, private, MockGtpInteractor::new());
+        let bot = create_bot(tg, private, MockGptInteractor::new());
         let mut message = create_private_message(
             None,
             Some(vec![PhotoSize {
@@ -877,10 +877,10 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_with_url() {
         let tg_client = MockTelegramInteractor::new();
-        let gtp_client = MockGtpInteractor::new();
-        let public_gtp_client = MockGtpInteractor::new();
+        let gpt_client = MockGptInteractor::new();
+        let public_gpt_client = MockGptInteractor::new();
 
-        let bot = create_bot(tg_client, gtp_client, public_gtp_client);
+        let bot = create_bot(tg_client, gpt_client, public_gpt_client);
         let message = create_public_message(
             Some("https://example.com".to_string()),
             None,
@@ -892,8 +892,8 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_with_url_reply_in_allowed_chat() {
         let mut tg_client = MockTelegramInteractor::new();
-        let gtp_client = MockGtpInteractor::new();
-        let public_gtp_client = MockGtpInteractor::new();
+        let gpt_client = MockGptInteractor::new();
+        let public_gpt_client = MockGptInteractor::new();
 
         tg_client
             .expect_send_message()
@@ -902,8 +902,8 @@ mod tests {
             .returning(|_, _, _| Ok(()));
 
         let bot = TgBot::new(
-            public_gtp_client,
-            gtp_client,
+            public_gpt_client,
+            gpt_client,
             tg_client,
             Config::new(
                 HashMap::default(),
@@ -954,10 +954,10 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_with_url_in_private_chat_uses_completion() {
         let mut tg_client = MockTelegramInteractor::new();
-        let mut gtp_client = MockGtpInteractor::new();
-        let public_gtp_client = MockGtpInteractor::new();
+        let mut gpt_client = MockGptInteractor::new();
+        let public_gpt_client = MockGptInteractor::new();
 
-        gtp_client
+        gpt_client
             .expect_get_completion()
             .with(eq(123), eq("https://example.com".to_string()))
             .times(1)
@@ -969,7 +969,7 @@ mod tests {
             .times(1)
             .returning(|_, _, _| Ok(()));
 
-        let bot = create_bot(tg_client, gtp_client, public_gtp_client);
+        let bot = create_bot(tg_client, gpt_client, public_gpt_client);
         let message = create_private_message(
             Some("https://example.com".to_string()),
             None,
@@ -982,10 +982,10 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_with_bot_name() {
         let mut tg_client = MockTelegramInteractor::new();
-        let gtp_client = MockGtpInteractor::new();
-        let mut public_gtp_client = MockGtpInteractor::new();
+        let gpt_client = MockGptInteractor::new();
+        let mut public_gpt_client = MockGptInteractor::new();
 
-        public_gtp_client
+        public_gpt_client
             .expect_get_completion()
             .with(eq(123), eq("preamble Hello".to_string()))
             .times(1)
@@ -997,7 +997,7 @@ mod tests {
             .times(1)
             .returning(|_, _, _| Ok(()));
 
-        let bot = create_bot(tg_client, gtp_client, public_gtp_client);
+        let bot = create_bot(tg_client, gpt_client, public_gpt_client);
         let message =
             create_public_message(Some("bot_name Hello".to_string()), None);
         let result = bot.process_message(message).await;
@@ -1007,10 +1007,10 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_strips_only_leading_bot_name() {
         let mut tg_client = MockTelegramInteractor::new();
-        let gtp_client = MockGtpInteractor::new();
-        let mut public_gtp_client = MockGtpInteractor::new();
+        let gpt_client = MockGptInteractor::new();
+        let mut public_gpt_client = MockGptInteractor::new();
 
-        public_gtp_client
+        public_gpt_client
             .expect_get_completion()
             .with(eq(123), eq("preamble tell bot_name a story".to_string()))
             .times(1)
@@ -1022,7 +1022,7 @@ mod tests {
             .times(1)
             .returning(|_, _, _| Ok(()));
 
-        let bot = create_bot(tg_client, gtp_client, public_gtp_client);
+        let bot = create_bot(tg_client, gpt_client, public_gpt_client);
         let message = create_public_message(
             Some("bot_name tell bot_name a story".to_string()),
             None,
@@ -1036,8 +1036,8 @@ mod tests {
         let mut tg = MockTelegramInteractor::new();
         tg.expect_send_message().once().returning(|_, _, _| Ok(()));
         let bot = TgBot::new(
-            MockGtpInteractor::new(),
-            MockGtpInteractor::new(),
+            MockGptInteractor::new(),
+            MockGptInteractor::new(),
             tg,
             build_test_config(),
             || build_rng(0),
@@ -1052,16 +1052,16 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_sends_voice_when_rng_is_high() {
         let mut tg_client = MockTelegramInteractor::new();
-        let gtp_client = MockGtpInteractor::new();
-        let mut public_gtp_client = MockGtpInteractor::new();
+        let gpt_client = MockGptInteractor::new();
+        let mut public_gpt_client = MockGptInteractor::new();
 
-        public_gtp_client
+        public_gpt_client
             .expect_get_completion()
             .with(eq(123), eq("preamble Hello".to_string()))
             .times(1)
             .returning(|_, _| Ok(CompletionResult::Text("Hello Sir".into())));
 
-        public_gtp_client
+        public_gpt_client
             .expect_get_audio()
             .with(eq("Hello Sir"))
             .times(1)
@@ -1086,8 +1086,8 @@ mod tests {
         );
         config.voice_enabled = true;
         let bot = TgBot::new(
-            public_gtp_client,
-            gtp_client,
+            public_gpt_client,
+            gpt_client,
             tg_client,
             config,
             || build_rng(u32::MAX),
@@ -1101,10 +1101,10 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_does_not_send_voice_when_disabled() {
         let mut tg_client = MockTelegramInteractor::new();
-        let gtp_client = MockGtpInteractor::new();
-        let mut public_gtp_client = MockGtpInteractor::new();
+        let gpt_client = MockGptInteractor::new();
+        let mut public_gpt_client = MockGptInteractor::new();
 
-        public_gtp_client
+        public_gpt_client
             .expect_get_completion()
             .with(eq(123), eq("preamble Hello".to_string()))
             .times(1)
@@ -1117,8 +1117,8 @@ mod tests {
             .returning(|_, _, _| Ok(()));
 
         let bot = TgBot::new(
-            public_gtp_client,
-            gtp_client,
+            public_gpt_client,
+            gpt_client,
             tg_client,
             Config::new(
                 HashMap::default(),
@@ -1143,10 +1143,10 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_with_draw_command() {
         let mut tg_client = MockTelegramInteractor::new();
-        let mut gtp_client = MockGtpInteractor::new();
-        let public_gtp_client = MockGtpInteractor::new();
+        let mut gpt_client = MockGptInteractor::new();
+        let public_gpt_client = MockGptInteractor::new();
 
-        gtp_client
+        gpt_client
             .expect_get_completion()
             .with(eq(123), always())
             .times(1)
@@ -1158,7 +1158,7 @@ mod tests {
             .times(1)
             .returning(|_, _| Ok(()));
 
-        let bot = create_bot(tg_client, gtp_client, public_gtp_client);
+        let bot = create_bot(tg_client, gpt_client, public_gpt_client);
         let message =
             create_private_message(Some("нарисуй кота".to_string()), None);
         let result = bot.process_message(message).await;
@@ -1169,10 +1169,10 @@ mod tests {
     #[tokio::test]
     async fn test_process_message_without_bot_name_or_draw_command() {
         let mut tg_client = MockTelegramInteractor::new();
-        let gtp_client = MockGtpInteractor::new();
-        let mut public_gtp_client = MockGtpInteractor::new();
+        let gpt_client = MockGptInteractor::new();
+        let mut public_gpt_client = MockGptInteractor::new();
 
-        public_gtp_client
+        public_gpt_client
             .expect_get_completion()
             .with(eq(123), eq("preamble Hello".to_string()))
             .times(1)
@@ -1184,7 +1184,7 @@ mod tests {
             .times(1)
             .returning(|_, _, _| Ok(()));
 
-        let bot = create_bot(tg_client, gtp_client, public_gtp_client);
+        let bot = create_bot(tg_client, gpt_client, public_gpt_client);
         let message =
             create_public_message(Some("bot_name Hello".to_string()), None);
         let result = bot.process_message(message).await;
@@ -1245,12 +1245,12 @@ mod tests {
 
     fn create_bot(
         tg_client: MockTelegramInteractor,
-        gtp_client: MockGtpInteractor,
-        public_gtp_client: MockGtpInteractor,
-    ) -> TgBot<MockTelegramInteractor, MockGtpInteractor, MockFixedRng> {
+        gpt_client: MockGptInteractor,
+        public_gpt_client: MockGptInteractor,
+    ) -> TgBot<MockTelegramInteractor, MockGptInteractor, MockFixedRng> {
         TgBot::new(
-            public_gtp_client,
-            gtp_client,
+            public_gpt_client,
+            gpt_client,
             tg_client,
             Config::new(
                 HashMap::default(),

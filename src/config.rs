@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use rand::rngs::ThreadRng;
 use tracing::{info, warn};
 
-use crate::gpt_client::GtpClient;
+use crate::gpt_client::GptClient;
 use crate::message_processor::{Config, TgBot};
 use crate::s3_client::fetch_rules_from_s3;
 use crate::tg_client::{ConsoleClient, TelegramInteractor, TgClient};
@@ -31,7 +31,7 @@ pub struct AppConfig {
     pub gpt_image_moderation: Option<String>,
     pub base_rules: String,
     pub private_base_rules: String,
-    pub gtp_preamble: String,
+    pub gpt_preamble: String,
     pub voice: String,
     pub voice_enabled: bool,
     pub auto_leave_enabled: bool,
@@ -113,7 +113,7 @@ impl AppConfig {
         let private_base_rules =
             std::env::var("PRIVATE_GPT_RULES").unwrap_or_default();
 
-        let gtp_preamble = context_env!("GPT_PREAMBLE");
+        let gpt_preamble = context_env!("GPT_PREAMBLE");
 
         let heartbeat_interval =
             if let Ok(secs) = std::env::var("HEARTBEAT_INTERVAL_SECONDS") {
@@ -164,7 +164,7 @@ impl AppConfig {
             gpt_image_moderation,
             base_rules,
             private_base_rules,
-            gtp_preamble,
+            gpt_preamble,
             voice,
             voice_enabled,
             auto_leave_enabled: std::env::var("AUTO_LEAVE_ENABLED")
@@ -185,27 +185,27 @@ impl AppConfig {
         })
     }
 
-    pub fn build_tg_bot(self) -> TgBot<TgClient, GtpClient, ThreadRng> {
+    pub fn build_tg_bot(self) -> TgBot<TgClient, GptClient, ThreadRng> {
         self.build_with(TgClient::new)
     }
 
     pub fn build_console_tg_bot(
         self,
-    ) -> TgBot<ConsoleClient, GtpClient, ThreadRng> {
+    ) -> TgBot<ConsoleClient, GptClient, ThreadRng> {
         self.build_with(|_| ConsoleClient)
     }
 
     fn build_with<T: TelegramInteractor>(
         self,
         transport: impl FnOnce(String) -> T,
-    ) -> TgBot<T, GtpClient, ThreadRng> {
+    ) -> TgBot<T, GptClient, ThreadRng> {
         let bot_id = self
             .tg_token
             .split_once(':')
             .and_then(|(id, _)| id.parse::<i64>().ok());
         let tg_client = transport(self.tg_token);
 
-        let gtp_client = GtpClient::new(
+        let gpt_client = GptClient::new(
             &self.api_url,
             self.gpt_model,
             self.gpt_smart_model.clone(),
@@ -217,7 +217,7 @@ impl AppConfig {
             self.base_rules,
         );
 
-        let private_gtp_client = GtpClient::new(
+        let private_gpt_client = GptClient::new(
             &self.private_api_url,
             self.private_model,
             self.gpt_smart_model,
@@ -231,7 +231,7 @@ impl AppConfig {
 
         let mut config = Config::new(
             self.names_map,
-            self.gtp_preamble,
+            self.gpt_preamble,
             self.dummy_answers,
             self.tg_bot_allow_chats,
             self.tg_bot_names,
@@ -244,7 +244,7 @@ impl AppConfig {
         config.voice_enabled = self.voice_enabled;
         config.auto_leave_enabled = self.auto_leave_enabled;
 
-        TgBot::new(gtp_client, private_gtp_client, tg_client, config, rand::rng)
+        TgBot::new(gpt_client, private_gpt_client, tg_client, config, rand::rng)
     }
 
     pub fn first_allowed_chat_id(&self) -> Result<i64> {
@@ -270,7 +270,7 @@ mod tests {
             gpt_image_moderation: None,
             base_rules: "Be helpful.".to_string(),
             private_base_rules: String::new(),
-            gtp_preamble: "Hello".to_string(),
+            gpt_preamble: "Hello".to_string(),
             voice: "onyx".into(),
             voice_enabled: false,
             auto_leave_enabled: false,
