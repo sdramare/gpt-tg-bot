@@ -10,7 +10,7 @@ use tracing::error;
 
 use crate::config::AppConfig;
 use crate::event_handler::EventHandler;
-use crate::gpt_client::GtpClient;
+use crate::gpt_client::GptClient;
 use crate::message_processor::TgBot;
 use crate::tg_client::{Chat, ConsoleClient, Message, User};
 
@@ -130,7 +130,7 @@ fn console_simulates_group_mention() {
 }
 
 async fn run_console_mode(
-    tg_bot: &TgBot<ConsoleClient, GtpClient, rand::rngs::ThreadRng>,
+    tg_bot: &TgBot<ConsoleClient, GptClient, rand::rngs::ThreadRng>,
     chat_id: i64,
     alias: &str,
 ) -> Result<(), Error> {
