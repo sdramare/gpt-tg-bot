@@ -196,11 +196,8 @@ impl TgClient {
             .map_err(|_| anyhow::anyhow!("Telegram transport failure"))?;
 
         if !response.status().is_success() {
+            error!(status = %response.status(), "Telegram delivery failed");
             let tg_error = response.text().await?;
-            error!(
-                "telegram send error. Error: {}. Request {}",
-                tg_error, request_data.text
-            );
             let error = format!("telegram send error. Error: {tg_error}");
             bail!(error);
         }

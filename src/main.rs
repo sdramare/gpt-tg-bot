@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), deny(warnings))]
 
-use std::backtrace::Backtrace;
 use std::io::{self, BufRead};
 use std::path::Path;
 
@@ -50,25 +49,15 @@ async fn function_handler(
             .body(Empty)?);
     }
 
-    if let Err(error) = tg_bot.process_event(&event).await {
-        let body = get_request_body(event.body());
-        let backtrace = Backtrace::force_capture();
-        error!({ ?body, ?backtrace, error = format!("{:?}", error) }, "error in request handler");
-    };
+    if tg_bot.process_event(&event).await.is_err() {
+        error!("Telegram update processing failed");
+    }
 
     let resp = Response::builder()
         .status(http::StatusCode::OK)
         .body(Empty)?;
 
     Ok(resp)
-}
-
-#[inline]
-fn get_request_body(body: &Body) -> &str {
-    match body {
-        Body::Text(text) => text,
-        _ => Default::default(),
-    }
 }
 
 fn init_tracing() {

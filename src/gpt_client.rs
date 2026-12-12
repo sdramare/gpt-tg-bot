@@ -445,7 +445,7 @@ impl GtpClient {
         ]))
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     async fn get_image_internal(&self, prompt: &str) -> Result<Vec<u8>> {
         let reponse_format = if self.image_moderation.is_some() {
             None
