@@ -30,9 +30,9 @@ pub struct Config {
     claims: Option<crate::update_claims::UpdateClaims>,
     name_map: HashMap<String, String>,
     preamble: String,
-    dummy_answers: Vec<&'static str>,
+    dummy_answers: Vec<String>,
     tg_bot_allow_chats: Vec<i64>,
-    tg_bot_names: Vec<&'static str>,
+    tg_bot_names: Vec<String>,
     #[new(value = "false")]
     pub voice_enabled: bool,
     #[new(value = "false")]
@@ -195,7 +195,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         self.config
             .tg_bot_names
             .iter()
-            .copied()
+            .map(String::as_str)
             .find(|&name| text.starts_with(name))
     }
 
@@ -396,7 +396,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
             .config
             .tg_bot_names
             .iter()
-            .copied()
+            .map(String::as_str)
             .find(|&name| text.starts_with(name));
         (text, used_name)
     }
@@ -490,7 +490,10 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         let mut rng = (self.rng)();
         let num = rng.random_range(0..100);
         if num < 30 {
-            self.config.dummy_answers.choose(&mut rng).copied()
+            self.config
+                .dummy_answers
+                .choose(&mut rng)
+                .map(String::as_str)
         } else {
             None
         }
@@ -775,12 +778,12 @@ mod tests {
             HashMap::from_iter(vec![("Sam".to_string(), "Bob".to_string())]),
             "Call me {}. ".to_string(),
             vec![
-                "Dummy answer",
-                "Another dummy answer",
-                "Yet another dummy answer",
+                "Dummy answer".into(),
+                "Another dummy answer".into(),
+                "Yet another dummy answer".into(),
             ],
             vec![0],
-            vec!["simple bot"],
+            vec!["simple bot".into()],
         )
     }
 
@@ -906,12 +909,12 @@ mod tests {
                 HashMap::default(),
                 "preamble".to_string(),
                 vec![
-                    "Dummy answer",
-                    "Another dummy answer",
-                    "Yet another dummy answer",
+                    "Dummy answer".into(),
+                    "Another dummy answer".into(),
+                    "Yet another dummy answer".into(),
                 ],
                 vec![123],
-                vec!["bot_name"],
+                vec!["bot_name".into()],
             ),
             || build_rng(0),
         );
@@ -1074,12 +1077,12 @@ mod tests {
             HashMap::default(),
             "preamble".to_string(),
             vec![
-                "Dummy answer",
-                "Another dummy answer",
-                "Yet another dummy answer",
+                "Dummy answer".into(),
+                "Another dummy answer".into(),
+                "Yet another dummy answer".into(),
             ],
             vec![123],
-            vec!["bot_name"],
+            vec!["bot_name".into()],
         );
         config.voice_enabled = true;
         let bot = TgBot::new(
@@ -1121,12 +1124,12 @@ mod tests {
                 HashMap::default(),
                 "preamble".to_string(),
                 vec![
-                    "Dummy answer",
-                    "Another dummy answer",
-                    "Yet another dummy answer",
+                    "Dummy answer".into(),
+                    "Another dummy answer".into(),
+                    "Yet another dummy answer".into(),
                 ],
                 vec![123],
-                vec!["bot_name"],
+                vec!["bot_name".into()],
             ),
             || build_rng(u32::MAX),
         );
@@ -1253,12 +1256,12 @@ mod tests {
                 HashMap::default(),
                 "preamble".to_string(),
                 vec![
-                    "Dummy answer",
-                    "Another dummy answer",
-                    "Yet another dummy answer",
+                    "Dummy answer".into(),
+                    "Another dummy answer".into(),
+                    "Yet another dummy answer".into(),
                 ],
                 vec![123],
-                vec!["bot_name"],
+                vec!["bot_name".into()],
             ),
             || build_rng(50),
         )
