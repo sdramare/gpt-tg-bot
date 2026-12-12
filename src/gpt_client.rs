@@ -646,17 +646,10 @@ impl GtpInteractor for GtpClient {
         user_id: i64,
         text: String,
         image_url: String,
-    ) -> Result<AStr> {
+    ) -> Result<CompletionResult> {
         let value = self.get_image_value(text, image_url).await?;
-        match self
-            .get_value_completion(user_id, value, ModelMode::Fast)
-            .await?
-        {
-            CompletionResult::Text(t) => Ok(t),
-            CompletionResult::Image(_) => {
-                bail!("unexpected image result from image completion")
-            }
-        }
+        self.get_value_completion(user_id, value, ModelMode::Fast)
+            .await
     }
 
     async fn get_image_smart_completion(
@@ -664,17 +657,10 @@ impl GtpInteractor for GtpClient {
         user_id: i64,
         text: String,
         image_url: String,
-    ) -> Result<AStr> {
+    ) -> Result<CompletionResult> {
         let value = self.get_image_value(text, image_url).await?;
-        match self
-            .get_value_completion(user_id, value, ModelMode::Smart)
-            .await?
-        {
-            CompletionResult::Text(t) => Ok(t),
-            CompletionResult::Image(_) => {
-                bail!("unexpected image result from image completion")
-            }
-        }
+        self.get_value_completion(user_id, value, ModelMode::Smart)
+            .await
     }
 
     async fn get_audio(&self, prompt: &str) -> Result<Vec<u8>> {
@@ -715,14 +701,14 @@ pub trait GtpInteractor {
         user_id: i64,
         text: String,
         image_url: String,
-    ) -> Result<AStr>;
+    ) -> Result<CompletionResult>;
 
     async fn get_image_smart_completion(
         &self,
         user_id: i64,
         text: String,
         image_url: String,
-    ) -> Result<AStr>;
+    ) -> Result<CompletionResult>;
 
     async fn get_audio(&self, prompt: &str) -> Result<Vec<u8>>;
 }
@@ -1317,10 +1303,10 @@ mod tests {
 
         // Assert the results
         assert!(result.is_ok());
-        assert_eq!(
-            result.unwrap().as_ref(),
-            "This is a response about an image"
-        );
+        let CompletionResult::Text(text) = result.unwrap() else {
+            panic!("expected an image description");
+        };
+        assert_eq!(text.as_ref(), "This is a response about an image");
     }
 
     #[tokio::test]
