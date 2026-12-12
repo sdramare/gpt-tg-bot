@@ -1,3 +1,6 @@
+// Constructor derives emit explicit field initializers.
+#![allow(clippy::redundant_field_names)]
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -262,8 +265,8 @@ impl GptClient {
             image_size,
             image_moderation,
             http_client,
-            chat_url: format!("{}/chat/completions", &api_url),
-            dalle_url: format!("{}/images/generations", &api_url),
+            chat_url: format!("{}/chat/completions", api_url),
+            dalle_url: format!("{}/images/generations", api_url),
             messages: DashMap::new(),
             base_rules,
         }

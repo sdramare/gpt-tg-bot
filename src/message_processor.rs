@@ -1,3 +1,6 @@
+// Constructor derives emit explicit field initializers.
+#![allow(clippy::redundant_field_names)]
+
 use std::collections::HashMap;
 use std::time::Duration;
 
