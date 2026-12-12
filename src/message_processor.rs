@@ -10,8 +10,7 @@ use lambda_http::{Request, RequestPayloadExt};
 use rand::RngExt;
 use rand::seq::IndexedRandom;
 use thiserror::Error;
-use tokio::sync::oneshot;
-use tokio::time::Instant;
+use tokio::time::{sleep, timeout};
 use tracing::{Instrument, error, info, instrument, warn};
 
 use crate::event_handler::EventHandler;
@@ -19,6 +18,9 @@ use crate::gpt_client::{CompletionResult, GtpInteractor};
 use crate::tg_client::{
     Chat, Message, PRIVATE_CHAT, PhotoSize, TelegramInteractor, Update,
 };
+
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(100);
+const NOTICE_TIMEOUT: Duration = Duration::from_secs(5);
 
 const VOICE_REPLY_THRESHOLD: i32 = 90;
 
@@ -65,74 +67,60 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         &self,
         message: Message,
     ) -> anyhow::Result<()> {
-        let chat_id = message.chat.id;
-        let is_private = message.chat.is_private();
-
-        let (tx, mut rx) = oneshot::channel::<usize>();
-        let duration = self.config.message_delay;
-
-        let wait_loop = self.wait_loop(chat_id, is_private, duration, tx);
-
-        let process_task = async {
-            let result = self.process_message_internal(message).await;
-
-            rx.close();
-
-            result
-        };
-
-        tokio::try_join!(wait_loop, process_task)?;
-
-        Ok(())
+        self.process_with_deadline(message, RESPONSE_TIMEOUT).await
     }
 
-    async fn wait_loop(
+    async fn process_with_deadline(
+        &self,
+        message: Message,
+        budget: Duration,
+    ) -> anyhow::Result<()> {
+        let chat_id = message.chat.id;
+        let is_private = message.chat.is_private();
+        let process = async {
+            tokio::select! {
+                result = self.process_message_internal(message) => result,
+                _ = self.heartbeats(chat_id), if is_private && self.config.message_delay < budget => unreachable!(),
+            }
+        };
+        self.await_response(chat_id, budget, process).await
+    }
+
+    async fn await_response(
         &self,
         chat_id: i64,
-        is_private: bool,
-        duration: Duration,
-        mut tx: oneshot::Sender<usize>,
+        budget: Duration,
+        process: impl Future<Output = anyhow::Result<()>>,
     ) -> anyhow::Result<()> {
-        let start = Instant::now() + duration;
-
-        let timeout = tokio::time::sleep(duration * 10);
-
-        tokio::pin!(timeout);
-
-        let mut interval = tokio::time::interval_at(start, duration);
-
-        loop {
-            tokio::select! {
-                _ = &mut timeout => {
-
-                    let _ = self.tg_client
-                    .send_message(chat_id, "Я не знаю что на это ответить", None)
-                    .await;
-                    return Err(anyhow::anyhow!("response timeout"));
-                },
-                _ = tx.closed() => {
-                    break;
-                },
-                _ = interval.tick() => {
-                    if !is_private {
-                        continue;
-                    }
-                    let result = self.tg_client
-                    .send_message(chat_id, "Погоди, надо еще подумать", None)
-                    .await;
-
-                    match result {
-                        Ok(_) => {
-                            continue;
-                        }
-                        Err(_) => {
-                            error!("heartbeat delivery failed");
-                        }
-                    }
-                }
+        match timeout(budget, process).await {
+            Ok(result) => result,
+            Err(_) => {
+                let _ = timeout(
+                    NOTICE_TIMEOUT,
+                    self.tg_client.send_message(
+                        chat_id,
+                        "Я не знаю что на это ответить",
+                        None,
+                    ),
+                )
+                .await;
+                bail!("response timeout")
             }
         }
-        Ok(())
+    }
+
+    async fn heartbeats(&self, chat_id: i64) {
+        loop {
+            sleep(self.config.message_delay).await;
+            if self
+                .tg_client
+                .send_message(chat_id, "Погоди, надо еще подумать", None)
+                .await
+                .is_err()
+            {
+                error!("heartbeat delivery failed");
+            }
+        }
     }
 
     async fn process_message_internal(
@@ -723,6 +711,29 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[tokio::test]
+    async fn stalled_processing_has_a_separate_deadline() {
+        let mut tg = MockTelegramInteractor::new();
+        tg.expect_send_message()
+            .with(eq(123), always(), eq(None))
+            .once()
+            .returning(|_, _, _| Ok(()));
+        let bot =
+            create_bot(tg, MockGtpInteractor::new(), MockGtpInteractor::new());
+        let err = bot
+            .await_response(
+                123,
+                std::time::Duration::from_millis(1),
+                std::future::pending(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "response timeout");
+        assert!(
+            super::RESPONSE_TIMEOUT + super::NOTICE_TIMEOUT
+                < std::time::Duration::from_secs(120)
+        );
+    }
     fn build_rng(res: u32) -> MockFixedRng {
         let mut rng = MockFixedRng::new();
         rng.expect_try_next_u32().returning(move || Ok(res));
