@@ -275,6 +275,58 @@ impl GtpClient {
         value: Value,
         mode: ModelMode,
     ) -> Result<CompletionResult> {
+        let store = crate::chat_history::configured().await;
+        if let Some(store) = store {
+            match store.recent(user_id, HISTORY_TURNS as i32).await {
+                Ok(turns) => {
+                    let mut loaded = self.base_rules.clone();
+                    for (question, answer) in turns {
+                        loaded.push(Message::User {
+                            content: Value::Plain(question.into()),
+                        });
+                        loaded.push(Message::Assistant {
+                            content: Value::Plain(answer.into()),
+                        });
+                    }
+                    self.remember(user_id, &loaded);
+                }
+                Err(_) => tracing::warn!("Could not restore chat history"),
+            }
+        }
+        let question = match &value {
+            Value::Plain(text) => text.clone(),
+            Value::Complex(parts) => parts
+                .iter()
+                .find_map(|part| match part {
+                    Content::Text { text } => Some(text.clone()),
+                    Content::ImageUrl { .. } => None,
+                })
+                .unwrap_or_else(|| "[photo]".into()),
+        };
+        let result = self.complete_turn(user_id, value, mode).await?;
+        if let Some(store) = store {
+            let answer: &str = match &result {
+                CompletionResult::Text(text) => text,
+                CompletionResult::Image(_) => "[image generated]",
+            };
+            if question.len() + answer.len() <= HISTORY_BYTES
+                && store
+                    .append(user_id, &question, answer, HISTORY_TTL)
+                    .await
+                    .is_err()
+            {
+                tracing::warn!("Could not save chat history");
+            }
+        }
+        Ok(result)
+    }
+
+    async fn complete_turn(
+        &self,
+        user_id: i64,
+        value: Value,
+        mode: ModelMode,
+    ) -> Result<CompletionResult> {
         let tools = vec![make_generate_image_tool()];
         let mut messages = self.user_messages(user_id);
         messages.push(Message::User { content: value });

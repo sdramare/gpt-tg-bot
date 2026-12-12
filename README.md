@@ -105,6 +105,16 @@ cargo test
 
 Console image outputs are printed as `data:image/png;base64,...` URLs.
 
+## Shared history (optional)
+
+Set `enable_chat_history = true` in Terraform to provision DynamoDB and
+pass `TG_HISTORY_TABLE` to Lambda. This persists chat IDs, prompts including
+group preambles, captions and text replies. Image bytes and system rules
+are excluded. Reads ignore turns older than one hour. Physical deletion
+via DynamoDB TTL can take several days. Review retention requirements
+before enabling this feature. By default and in debug mode, history stays
+in memory.
+
 ## Architecture
 
 - `src/main.rs`: Lambda entrypoint + debug modes
