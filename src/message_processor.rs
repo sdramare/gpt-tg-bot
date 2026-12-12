@@ -216,9 +216,10 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
             .await
             .with_context(|| format!("process message: {text}"));
 
-        if let Err(error) = result
-            && chat.is_private()
-        {
+        if let Err(error) = result {
+            if !chat.is_private() {
+                return Err(error);
+            }
             let error_message =
                 "Sorry, I could not process this message. Please try again.";
             self.tg_client
@@ -725,6 +726,23 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn group_completion_errors_reach_the_caller() {
+        let mut public = MockGtpInteractor::new();
+        public
+            .expect_get_completion()
+            .once()
+            .returning(|_, _| Err(anyhow::anyhow!("upstream failure")));
+        let bot = create_bot(
+            MockTelegramInteractor::new(),
+            MockGtpInteractor::new(),
+            public,
+        );
+        let message =
+            create_public_message(Some("bot_name Hello".into()), None);
+        let err = bot.process_message(message).await.unwrap_err();
+        assert_eq!(err.root_cause().to_string(), "upstream failure");
+    }
     // Test when the message contains a photo
     #[tokio::test]
     async fn test_process_message_with_photo() {
