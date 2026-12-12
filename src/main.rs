@@ -22,10 +22,34 @@ mod message_processor;
 mod s3_client;
 mod tg_client;
 
+fn valid_webhook(event: &Request, secret: &str) -> bool {
+    let mut headers = event
+        .headers()
+        .get_all("X-Telegram-Bot-Api-Secret-Token")
+        .iter();
+    let Some(value) = headers.next() else {
+        return false;
+    };
+    !secret.is_empty()
+        && headers.next().is_none()
+        && aws_lc_rs::constant_time::verify_slices_are_equal(
+            value.as_bytes(),
+            secret.as_bytes(),
+        )
+        .is_ok()
+}
+
 async fn function_handler(
     event: Request,
     tg_bot: &impl EventHandler,
+    secret: &str,
 ) -> Result<Response<Body>, Box<dyn std::error::Error>> {
+    if !valid_webhook(&event, secret) {
+        return Ok(Response::builder()
+            .status(http::StatusCode::FORBIDDEN)
+            .body(Empty)?);
+    }
+
     if let Err(error) = tg_bot.process_event(&event).await {
         let body = get_request_body(event.body());
         let backtrace = Backtrace::force_capture();
@@ -184,8 +208,38 @@ async fn main() -> Result<(), Error> {
 
         tg_bot.process_message(message).await?;
     } else {
-        run(service_fn(|event| function_handler(event, &tg_bot))).await?;
+        let secret = std::env::var("TG_WEBHOOK_SECRET")?;
+        if !(1..=256).contains(&secret.len())
+            || !secret
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            return Err("invalid TG_WEBHOOK_SECRET".into());
+        }
+        run(service_fn(|event| {
+            function_handler(event, &tg_bot, &secret)
+        }))
+        .await?;
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod webhook_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rejects_invalid_secrets_before_dispatch() {
+        let bot = crate::event_handler::MockEventHandler::new();
+        let mut req = Request::new(Empty);
+        let key = "x-telegram-bot-api-secret-token";
+        assert!(!valid_webhook(&req, "expected"));
+        req.headers_mut().insert(key, "expected".parse().unwrap());
+        assert!(valid_webhook(&req, "expected"));
+        assert!(!valid_webhook(&req, "mismatch"));
+        req.headers_mut().append(key, "expected".parse().unwrap());
+        let res = function_handler(req, &bot, "expected").await.unwrap();
+        assert_eq!(res.status(), http::StatusCode::FORBIDDEN);
+    }
 }

@@ -16,6 +16,7 @@ lambda_environment = {
   BOT_ALIAS              = "@name_bot,Bot"
   DUMMY_ANSWERS          = "example1,example2"
   TG_TOKEN               = "replace-me"
+  TG_WEBHOOK_SECRET      = "" # Generate a separate random value before deployment
   GPT_TOKEN              = "replace-me"
   GPT_MODEL              = "gpt-4.1"
   GPT_SMART_MODEL        = "gpt-5"
