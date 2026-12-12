@@ -280,8 +280,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
 
         info!("ask GPT");
 
-        if chat.is_private() && contains_case_insensitive(&text, "подумай")
-        {
+        if chat.is_private() && contains_smart_keyword(&text) {
             info!("smart completion");
             self.gtp_client(chat)
                 .get_smart_completion(chat.id, text)
@@ -419,8 +418,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         text: String,
         photo_url: String,
     ) -> anyhow::Result<std::sync::Arc<str>> {
-        if chat.is_private() && contains_case_insensitive(&text, "подумай")
-        {
+        if chat.is_private() && contains_smart_keyword(&text) {
             info!("smart completion");
             self.gtp_client(chat)
                 .get_image_smart_completion(chat.id, text, photo_url)
@@ -544,41 +542,40 @@ fn should_answer(
             || reply_to_message.is_some_and(|reply| reply.from.is_bot))
 }
 
-fn contains_case_insensitive(haystack: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
+const KEYWORD: [char; 7] = ['п', 'о', 'д', 'у', 'м', 'а', 'й'];
+const PREFIX: [usize; KEYWORD.len()] = prefix_table(KEYWORD);
+
+// The keyword is already lowercase. Only the input needs case folding.
+const fn prefix_table<const N: usize>(word: [char; N]) -> [usize; N] {
+    let mut table = [0; N];
+    let mut i = 1;
+    let mut matched = 0;
+    while i < N {
+        while matched > 0 && word[i] != word[matched] {
+            matched = table[matched - 1];
+        }
+        if word[i] == word[matched] {
+            matched += 1;
+        }
+        table[i] = matched;
+        i += 1;
     }
+    table
+}
 
-    let haystack_chars = haystack.chars();
-    let needle_chars: Vec<char> = needle.chars().collect();
-
-    let m = needle_chars.len();
-
-    let mut pi = vec![0; m];
-    let mut k = 0;
-    for q in 1..m {
-        while k > 0 && !eq_case_insensitive(needle_chars[k], needle_chars[q]) {
-            k = pi[k - 1];
+fn contains_smart_keyword(text: &str) -> bool {
+    let mut matched = 0;
+    for ch in text.chars() {
+        while matched > 0 && !eq_case_insensitive(KEYWORD[matched], ch) {
+            matched = PREFIX[matched - 1];
         }
-        if eq_case_insensitive(needle_chars[k], needle_chars[q]) {
-            k += 1;
-        }
-        pi[q] = k;
-    }
-
-    let mut q = 0;
-    for ch in haystack_chars {
-        while q > 0 && !eq_case_insensitive(needle_chars[q], ch) {
-            q = pi[q - 1];
-        }
-        if eq_case_insensitive(needle_chars[q], ch) {
-            q += 1;
-        }
-        if q == m {
-            return true;
+        if eq_case_insensitive(KEYWORD[matched], ch) {
+            matched += 1;
+            if matched == KEYWORD.len() {
+                return true;
+            }
         }
     }
-
     false
 }
 
@@ -611,8 +608,8 @@ mod tests {
     use mockall::predicate::{always, eq};
     use rand::TryRng;
 
+    use super::{contains_smart_keyword, prefix_table};
     use crate::gpt_client::{CompletionResult, MockGtpInteractor};
-    use crate::message_processor::contains_case_insensitive;
     use crate::tg_client::{
         Chat, Message, MockTelegramInteractor, PRIVATE_CHAT, PhotoSize, User,
     };
@@ -631,9 +628,13 @@ mod tests {
     }
 
     #[test]
-    fn test_contains_case_insensitive() {
-        assert!(contains_case_insensitive("Hello", "hello"));
-        assert!(contains_case_insensitive("Придумай", "придумай"));
+    fn smart_keyword_search() {
+        assert!(contains_smart_keyword("💭 ПоДуМаЙ ещё"));
+        assert!(contains_smart_keyword("подуподумай"));
+        assert!(!contains_smart_keyword("Придумай"));
+        assert!(!contains_smart_keyword("подума"));
+        assert!(!contains_smart_keyword(""));
+        assert_eq!(prefix_table(['a', 'b', 'a', 'b', 'a']), [0, 0, 1, 2, 3]);
     }
 
     // test for should_answer function
