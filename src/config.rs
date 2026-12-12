@@ -45,6 +45,13 @@ pub struct AppConfig {
     pub heartbeat_interval: Option<Duration>,
 }
 
+fn heartbeat_duration(value: &str) -> Result<Duration> {
+    let seconds = value
+        .parse::<std::num::NonZeroU64>()
+        .context("HEARTBEAT_INTERVAL_SECONDS must be a positive integer")?;
+    Ok(Duration::from_secs(seconds.get()))
+}
+
 impl AppConfig {
     pub async fn from_env() -> Result<Self> {
         let tg_bot_names =
@@ -106,9 +113,7 @@ impl AppConfig {
 
         let heartbeat_interval =
             if let Ok(secs) = std::env::var("HEARTBEAT_INTERVAL_SECONDS") {
-                Some(Duration::from_secs(secs.parse().context(
-                    "env var HEARTBEAT_INTERVAL_SECONDS must be a number",
-                )?))
+                Some(heartbeat_duration(&secs)?)
             } else {
                 None
             };
@@ -383,5 +388,13 @@ mod tests {
         let result: Result<HashMap<String, String>, _> =
             serde_json::from_str(json);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn heartbeat_interval_is_positive() {
+        for value in ["0", "-1", "no"] {
+            assert!(heartbeat_duration(value).is_err());
+        }
+        assert_eq!(heartbeat_duration("20").unwrap(), Duration::from_secs(20));
     }
 }
