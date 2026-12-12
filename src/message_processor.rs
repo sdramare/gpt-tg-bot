@@ -35,6 +35,8 @@ pub struct Config {
     tg_bot_names: Vec<&'static str>,
     #[new(value = "false")]
     pub voice_enabled: bool,
+    #[new(value = "false")]
+    pub auto_leave_enabled: bool,
     #[new(value = "std::time::Duration::from_secs(20)")]
     pub message_delay: Duration,
     #[new(value = "None")]
@@ -305,10 +307,11 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         info!("sending answer to TG");
 
         if !chat.is_private() {
-            if result.contains("из чата")
-                || result.contains("уйти")
-                || result.contains("выйти")
-                || result.contains("выйду")
+            if self.config.auto_leave_enabled
+                && (result.contains("из чата")
+                    || result.contains("уйти")
+                    || result.contains("выйти")
+                    || result.contains("выйду"))
             {
                 let num = self.get_random_number();
                 if num < 20 {
@@ -1025,6 +1028,24 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[tokio::test]
+    async fn ordinary_reply_cannot_leave_a_group_by_default() {
+        let mut tg = MockTelegramInteractor::new();
+        tg.expect_send_message().once().returning(|_, _, _| Ok(()));
+        let bot = TgBot::new(
+            MockGtpInteractor::new(),
+            MockGtpInteractor::new(),
+            tg,
+            build_test_config(),
+            || build_rng(0),
+        );
+        bot.send_text_response(
+            &build_public_message().unwrap().chat,
+            "Как выйти из Vim?",
+        )
+        .await
+        .unwrap();
+    }
     #[tokio::test]
     async fn test_process_message_sends_voice_when_rng_is_high() {
         let mut tg_client = MockTelegramInteractor::new();

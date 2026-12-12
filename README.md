@@ -67,6 +67,8 @@ HEARTBEAT_INTERVAL_SECONDS=30
 VOICE=onyx
 # Enable probabilistic voice replies in public chats (default: false)
 VOICE_ENABLED=true
+# Allow randomized departures triggered by group responses (default: false)
+AUTO_LEAVE_ENABLED=false
 ```
 
 ## Duplicate delivery
