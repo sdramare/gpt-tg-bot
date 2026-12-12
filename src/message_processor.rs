@@ -115,8 +115,8 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
                         Ok(_) => {
                             continue;
                         }
-                        Err(e) => {
-                            error!(?e);
+                        Err(_) => {
+                            error!("heartbeat delivery failed");
                         }
                     }
                 }
@@ -203,7 +203,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         first_name
     }
 
-    #[instrument(skip(self, chat, text), fields(chat_id = %chat.id))]
+    #[instrument(skip_all, fields(chat_id = %chat.id))]
     async fn respond(
         &self,
         chat: Chat,
@@ -214,7 +214,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
             .process_and_answer(&chat, &text, &user_name)
             .in_current_span()
             .await
-            .with_context(|| format!("process message: {text}"));
+            .context("process text message");
 
         if let Err(error) = result {
             if !chat.is_private() {
@@ -334,8 +334,8 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
                     .in_current_span()
                     .await;
 
-                if let Err(err) = res {
-                    warn!(?err);
+                if res.is_err() {
+                    warn!("voice delivery failed");
                 } else {
                     return Ok(());
                 }
@@ -368,8 +368,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
                 return Ok(());
             };
 
-            let file_id = &photo.file_id;
-            info!(?file_id, "photo request");
+            info!("photo request");
             let photo_url = self.get_photo_url(&photo).await?;
 
             let result = self
