@@ -50,6 +50,7 @@ struct Request<'a> {
     tools: Option<&'a Vec<Tool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_choice: Option<&'static str>,
+    parallel_tool_calls: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -314,8 +315,14 @@ impl GtpClient {
         messages: &Vec<Message>,
         tools: &Vec<Tool>,
     ) -> Result<Choice> {
-        let request_data =
-            Request::new(model, messages, 1.0, Some(tools), Some("auto"));
+        let request_data = Request::new(
+            model,
+            messages,
+            1.0,
+            Some(tools),
+            Some("auto"),
+            false,
+        );
         let response = self
             .http_client
             .post(&self.chat_url)
@@ -346,19 +353,30 @@ impl GtpClient {
             tool_calls: tool_calls.clone(),
         });
 
+        let mut generated = None;
         for tool_call in tool_calls {
-            if tool_call.function.name.as_ref() != "generate_image" {
+            let reason = if tool_call.function.name.as_ref() != "generate_image"
+            {
+                "Unsupported tool"
+            } else if generated.is_some() {
+                "Only one image can be generated per reply"
+            } else {
+                generated = Some(
+                    self.execute_generate_image_call(messages, &tool_call)
+                        .await?,
+                );
                 continue;
-            }
-
-            let image_bytes = self
-                .execute_generate_image_call(messages, &tool_call)
-                .await?;
-            self.messages.insert(user_id, messages.clone());
-            return Ok(Some(CompletionResult::Image(image_bytes)));
+            };
+            messages.push(Message::Tool {
+                tool_call_id: tool_call.id,
+                content: Value::Plain(reason.into()),
+            });
         }
 
-        Ok(None)
+        if generated.is_some() {
+            self.messages.insert(user_id, messages.clone());
+        }
+        Ok(generated.map(CompletionResult::Image))
     }
 
     async fn execute_generate_image_call(
@@ -752,6 +770,16 @@ mod tests {
         let dalle_response =
             format!(r#"{{"data": [{{"b64_json": "{}"}}]}}"#, image_b64);
 
+        let mut response: serde_json::Value =
+            serde_json::from_str(tool_call_response).unwrap();
+        let calls = response["choices"][0]["message"]["tool_calls"]
+            .as_array_mut()
+            .unwrap();
+        let mut extra = calls[0].clone();
+        extra["id"] = "call_extra".into();
+        calls.push(extra);
+        let tool_call_response = response.to_string();
+
         // First call returns tool_calls, second call never happens
         Mock::given(method("POST"))
             .and(path("/v1/chat/completions"))
@@ -813,7 +841,12 @@ mod tests {
         let history = serde_json::to_value(client.user_messages(42)).unwrap();
         assert_eq!(history[2]["role"], "tool");
         assert_eq!(history[2]["tool_call_id"], "call_abc");
+        assert_eq!(history[3]["tool_call_id"], "call_extra");
         assert!(!history.to_string().contains("image_url"));
+        let requests = mock_server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        let payload = requests[0].body_json::<serde_json::Value>().unwrap();
+        assert_eq!(payload["parallel_tool_calls"], false);
     }
 
     #[tokio::test]
