@@ -15,7 +15,7 @@ Rust Telegram bot for AWS Lambda with OpenAI chat/vision/image/voice support.
 
 ## Requirements
 
-- Rust 1.70+
+- Rust 1.94.1 or later (required by the locked AWS SDK dependencies)
 - Telegram bot token
 - OpenAI API token
 
