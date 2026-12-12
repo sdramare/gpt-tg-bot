@@ -24,6 +24,8 @@ const VOICE_REPLY_THRESHOLD: i32 = 90;
 
 #[derive(new)]
 pub struct Config {
+    #[new(value = "None")]
+    claims: Option<crate::update_claims::UpdateClaims>,
     name_map: HashMap<String, String>,
     preamble: String,
     dummy_answers: Vec<&'static str>,
@@ -51,6 +53,14 @@ pub struct TgBot<
 impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
     TgBot<TgClient, GtpClient, R>
 {
+    pub fn with_claims(
+        mut self,
+        claims: crate::update_claims::UpdateClaims,
+    ) -> Self {
+        self.config.claims = Some(claims);
+        self
+    }
+
     pub async fn process_message(
         &self,
         message: Message,
@@ -509,15 +519,23 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
     async fn process_event(&self, event: &Request) -> anyhow::Result<()> {
         let update: Option<Update> = event.payload()?;
 
-        match update.and_then(|x| x.message) {
+        match update.and_then(|x| x.message.map(|m| (x.update_id, m))) {
             None => bail!(RequestError::new("message field is missing")),
-            Some(message) => {
+            Some((update_id, message)) => {
                 let utc = Utc::now().naive_utc();
                 if message.date < (utc - chrono::Duration::minutes(10)) {
                     warn!(date = ?message.date, "too old message");
                     return Ok(());
                 }
 
+                if !self.config.tg_bot_allow_chats.contains(&message.chat.id) {
+                    return Ok(());
+                }
+                if let Some(claims) = &self.config.claims
+                    && !claims.claim(update_id).await?
+                {
+                    return Ok(());
+                }
                 self.process_message(message).await?;
             }
         };

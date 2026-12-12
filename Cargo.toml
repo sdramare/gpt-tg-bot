@@ -64,3 +64,4 @@ aws-sdk-s3 = { version = "1.141.0", default-features = false, features = [
     "rt-tokio",
 ] }
 aws-lc-rs = "1.18.0"
+aws-sdk-dynamodb = { version = "1.121.0", default-features = false, features = ["rt-tokio", "default-https-client"] }

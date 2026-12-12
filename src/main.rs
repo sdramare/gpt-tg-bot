@@ -20,6 +20,7 @@ mod gpt_client;
 mod message_processor;
 mod s3_client;
 mod tg_client;
+mod update_claims;
 
 fn valid_webhook(event: &Request, secret: &str) -> bool {
     let mut headers = event
@@ -49,7 +50,13 @@ async fn function_handler(
             .body(Empty)?);
     }
 
-    if tg_bot.process_event(&event).await.is_err() {
+    if let Err(err) = tg_bot.process_event(&event).await {
+        if err.is::<update_claims::ClaimUnavailable>() {
+            error!("Update claim unavailable");
+            return Ok(Response::builder()
+                .status(http::StatusCode::SERVICE_UNAVAILABLE)
+                .body(Empty)?);
+        }
         error!("Telegram update processing failed");
     }
 
@@ -197,6 +204,8 @@ async fn main() -> Result<(), Error> {
 
         tg_bot.process_message(message).await?;
     } else {
+        let claims = update_claims::UpdateClaims::from_env().await?;
+        let tg_bot = tg_bot.with_claims(claims);
         let secret = std::env::var("TG_WEBHOOK_SECRET")?;
         if !(1..=256).contains(&secret.len())
             || !secret
