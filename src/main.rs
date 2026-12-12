@@ -90,9 +90,49 @@ fn has_console_flag() -> bool {
     std::env::args().any(|arg| arg == "--console")
 }
 
+fn console_message(
+    chat_id: i64,
+    message_id: i32,
+    alias: &str,
+    prompt: &str,
+) -> Message {
+    Message {
+        message_id,
+        from: User {
+            id: chat_id,
+            is_bot: false,
+            first_name: "Console".into(),
+            last_name: None,
+            username: Some("console_user".into()),
+            language_code: Some("en".into()),
+        },
+        chat: Chat {
+            id: chat_id,
+            first_name: None,
+            last_name: None,
+            username: None,
+            chat_type: "group".into(),
+        },
+        date: chrono::Utc::now().naive_utc(),
+        text: Some(format!("{alias}{prompt}")),
+        caption: None,
+        photo: None,
+        reply_to_message: None,
+    }
+}
+
+#[test]
+fn console_simulates_group_mention() {
+    let msg = console_message(123, 1, "@bot", "hello");
+    assert!(!msg.chat.is_private());
+    assert_eq!(msg.text.as_deref(), Some("@bothello"));
+    assert!(msg.reply_to_message.is_none());
+}
+
 async fn run_console_mode(
     tg_bot: &TgBot<ConsoleClient, GtpClient, rand::rngs::ThreadRng>,
     chat_id: i64,
+    alias: &str,
 ) -> Result<(), Error> {
     println!("Console debug mode is enabled.");
     println!(
@@ -119,51 +159,7 @@ async fn run_console_mode(
             break;
         }
 
-        let message = Message {
-            message_id,
-            from: User {
-                id: chat_id,
-                is_bot: false,
-                first_name: "Console".to_string(),
-                last_name: None,
-                username: Some("console_user".to_string()),
-                language_code: Some("en".to_string()),
-            },
-            chat: Chat {
-                id: chat_id,
-                first_name: Some("Console".to_string()),
-                last_name: None,
-                username: Some("console_user".to_string()),
-                chat_type: "private".to_string(),
-            },
-            date: chrono::Utc::now().naive_utc(),
-            text: Some(prompt.to_string()),
-            caption: None,
-            photo: None,
-            reply_to_message: Some(Box::new(Message {
-                message_id: 0,
-                from: User {
-                    id: -1,
-                    is_bot: true,
-                    first_name: "Bot".to_string(),
-                    last_name: None,
-                    username: Some("console_bot".to_string()),
-                    language_code: None,
-                },
-                chat: Chat {
-                    id: chat_id,
-                    first_name: Some("Console".to_string()),
-                    last_name: None,
-                    username: Some("console_user".to_string()),
-                    chat_type: "private".to_string(),
-                },
-                date: chrono::Utc::now().naive_utc(),
-                text: Some("console".to_string()),
-                caption: None,
-                photo: None,
-                reply_to_message: None,
-            })),
-        };
+        let message = console_message(chat_id, message_id, alias, prompt);
 
         if let Err(err) = tg_bot.process_message(message).await {
             eprintln!("[console-error] {err:#}");
@@ -188,8 +184,13 @@ async fn main() -> Result<(), Error> {
 
     if console_mode {
         let chat_id = app_config.first_allowed_chat_id()?;
+        let alias = app_config
+            .tg_bot_names
+            .first()
+            .ok_or("missing BOT_ALIAS")?
+            .to_string();
         let tg_bot = app_config.build_console_tg_bot();
-        run_console_mode(&tg_bot, chat_id).await?;
+        run_console_mode(&tg_bot, chat_id, &alias).await?;
         return Ok(());
     }
 
