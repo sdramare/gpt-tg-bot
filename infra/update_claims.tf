@@ -1,8 +1,10 @@
 resource "aws_dynamodb_table" "updates" {
-  name         = "${var.function_name}-updates"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "update_id"
-  tags         = var.lambda_tags
+  name           = "${var.function_name}-updates"
+  billing_mode   = "PROVISIONED"
+  read_capacity  = 1
+  write_capacity = 5
+  hash_key       = "update_id"
+  tags           = var.lambda_tags
 
   attribute {
     name = "update_id"
