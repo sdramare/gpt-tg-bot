@@ -374,21 +374,11 @@ impl GtpClient {
             .context("missing prompt in generate_image args")?;
 
         let image_bytes = self.get_image_internal(prompt).await?;
-        let data_url = format!(
-            "data:image/png;base64,{}",
-            general_purpose::STANDARD.encode(&image_bytes)
-        );
-
         messages.push(Message::Tool {
             tool_call_id: tool_call.id.clone(),
             content: Value::Plain(
                 format!("Image generated for prompt: '{prompt}'").into(),
             ),
-        });
-        messages.push(Message::Assistant {
-            content: Value::Complex(vec![Content::ImageUrl {
-                image_url: Url::new(data_url.into()),
-            }]),
         });
 
         Ok(image_bytes)
@@ -820,6 +810,10 @@ mod tests {
             panic!("expected Image result");
         };
         assert_eq!(bytes, b"PNG_BYTES");
+        let history = serde_json::to_value(client.user_messages(42)).unwrap();
+        assert_eq!(history[2]["role"], "tool");
+        assert_eq!(history[2]["tool_call_id"], "call_abc");
+        assert!(!history.to_string().contains("image_url"));
     }
 
     #[tokio::test]
