@@ -158,7 +158,8 @@ impl TgClient {
             .get(&self.get_file_url)
             .query(&[("file_id", file_id)])
             .send()
-            .await?;
+            .await
+            .map_err(|_| anyhow::anyhow!("Telegram transport failure"))?;
 
         if response.status().is_success() {
             let tg_response =
@@ -191,7 +192,8 @@ impl TgClient {
             .post(&self.send_message_url)
             .json(&request_data)
             .send()
-            .await?;
+            .await
+            .map_err(|_| anyhow::anyhow!("Telegram transport failure"))?;
 
         if !response.status().is_success() {
             let tg_error = response.text().await?;
@@ -285,7 +287,8 @@ impl TelegramInteractor for TgClient {
             .post(&self.send_image_url)
             .multipart(form)
             .send()
-            .await?;
+            .await
+            .map_err(|_| anyhow::anyhow!("Telegram transport failure"))?;
 
         if !response.status().is_success() {
             let error = format!(
@@ -310,7 +313,8 @@ impl TelegramInteractor for TgClient {
             .post(&self.send_voice_url)
             .multipart(form)
             .send()
-            .await?;
+            .await
+            .map_err(|_| anyhow::anyhow!("Telegram transport failure"))?;
 
         if !response.status().is_success() {
             let error = format!(
@@ -337,7 +341,8 @@ impl TelegramInteractor for TgClient {
             .get(&self.left_url)
             .query(&[("chat_id", chat_id)])
             .send()
-            .await?;
+            .await
+            .map_err(|_| anyhow::anyhow!("Telegram transport failure"))?;
 
         if !response.status().is_success() {
             let error = format!(

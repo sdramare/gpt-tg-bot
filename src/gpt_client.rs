@@ -419,10 +419,13 @@ impl GtpClient {
             .get(&image_url)
             .send()
             .await
-            .with_context(|| format!("download image {image_url}"))?
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(reqwest::Error::without_url)
+            .context("download image")?
             .bytes()
             .await
-            .with_context(|| format!("get image bytes {image_url}"))?;
+            .map_err(reqwest::Error::without_url)
+            .context("read image bytes")?;
 
         let base64_image = general_purpose::STANDARD.encode(&image_bytes);
 
@@ -1113,5 +1116,34 @@ mod tests {
             result.unwrap().as_ref(),
             "This is a response about an image"
         );
+    }
+
+    #[tokio::test]
+    async fn failed_photo_download_hides_the_file_url() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let client = GtpClient::new(
+            "unused",
+            "model",
+            "smart",
+            "image",
+            None,
+            None,
+            "voice",
+            "token",
+            String::new(),
+        );
+        let err = client
+            .get_image_value(
+                String::new(),
+                format!("{}/file/botSECRET/test.jpg", server.uri()),
+            )
+            .await
+            .unwrap_err();
+        assert!(!format!("{err:?}").contains("SECRET"));
+        assert!(err.to_string().contains("download image"));
     }
 }

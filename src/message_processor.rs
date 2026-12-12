@@ -219,9 +219,10 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         if let Err(error) = result
             && chat.is_private()
         {
-            let error_message = format!("```\n{:?}\n```", &error);
+            let error_message =
+                "Sorry, I could not process this message. Please try again.";
             self.tg_client
-                .send_message(chat.id, &error_message, "MarkdownV2".into())
+                .send_message(chat.id, error_message, "MarkdownV2".into())
                 .in_current_span()
                 .await?;
             return Err(error);
@@ -448,11 +449,11 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
             }
             Err(error) => {
                 if chat.is_private() {
-                    let error_message = format!("```\n{}\n```", &error);
+                    let error_message = "Sorry, I could not process this photo. Please try again.";
                     self.tg_client
                         .send_message(
                             chat.id,
-                            &error_message,
+                            error_message,
                             "MarkdownV2".into(),
                         )
                         .await?;
