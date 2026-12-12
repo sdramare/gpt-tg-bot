@@ -8,7 +8,7 @@ use tracing::{info, warn};
 use crate::gpt_client::GtpClient;
 use crate::message_processor::{Config, TgBot};
 use crate::s3_client::fetch_rules_from_s3;
-use crate::tg_client::{ConsoleClient, TgClient};
+use crate::tg_client::{ConsoleClient, TelegramInteractor, TgClient};
 
 macro_rules! context_env {
     ($name: literal) => {
@@ -182,7 +182,20 @@ impl AppConfig {
     }
 
     pub fn build_tg_bot(self) -> TgBot<TgClient, GtpClient, ThreadRng> {
-        let tg_client = TgClient::new(self.tg_token);
+        self.build_with(TgClient::new)
+    }
+
+    pub fn build_console_tg_bot(
+        self,
+    ) -> TgBot<ConsoleClient, GtpClient, ThreadRng> {
+        self.build_with(|_| ConsoleClient)
+    }
+
+    fn build_with<T: TelegramInteractor>(
+        self,
+        transport: impl FnOnce(String) -> T,
+    ) -> TgBot<T, GtpClient, ThreadRng> {
+        let tg_client = transport(self.tg_token);
 
         let gtp_client = GtpClient::new(
             self.api_url,
@@ -230,55 +243,6 @@ impl AppConfig {
             .copied()
             .context("env var TG_ALLOW_CHATS must contain at least one chat id")
     }
-
-    pub fn build_console_tg_bot(
-        self,
-    ) -> TgBot<ConsoleClient, GtpClient, ThreadRng> {
-        let gtp_client = GtpClient::new(
-            self.api_url,
-            self.gpt_model,
-            self.gpt_smart_model,
-            self.gpt_image_model,
-            self.gpt_image_size,
-            self.gpt_image_moderation,
-            self.voice,
-            self.gpt_token,
-            self.base_rules,
-        );
-
-        let private_gtp_client = GtpClient::new(
-            self.private_api_url,
-            self.private_model,
-            self.gpt_smart_model,
-            self.gpt_image_model,
-            self.gpt_image_size,
-            self.gpt_image_moderation,
-            self.voice,
-            self.private_token,
-            self.private_base_rules,
-        );
-
-        let mut config = Config::new(
-            self.names_map,
-            self.gtp_preamble,
-            self.dummy_answers,
-            self.tg_bot_allow_chats,
-            self.tg_bot_names,
-        );
-
-        if let Some(heartbeat_interval) = self.heartbeat_interval {
-            config.message_delay = heartbeat_interval;
-        }
-        config.voice_enabled = self.voice_enabled;
-
-        TgBot::new(
-            gtp_client,
-            private_gtp_client,
-            ConsoleClient,
-            config,
-            rand::rng,
-        )
-    }
 }
 
 #[cfg(test)]
@@ -320,6 +284,10 @@ mod tests {
         let _bot = config.build_tg_bot();
     }
 
+    #[test]
+    fn console_transport_uses_shared_factory() {
+        let _bot = make_config().build_console_tg_bot();
+    }
     #[test]
     fn build_tg_bot_with_heartbeat_interval() {
         let mut config = make_config();
