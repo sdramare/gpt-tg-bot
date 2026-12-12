@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose};
@@ -10,6 +11,29 @@ use serde::{Deserialize, Serialize};
 use tracing::info;
 
 type AStr = Arc<str>;
+
+const HISTORY_TTL: Duration = Duration::from_secs(3600);
+const HISTORY_BYTES: usize = 32 * 1024;
+const HISTORY_TURNS: usize = 12;
+
+#[derive(Debug)]
+struct History {
+    updated: Instant,
+    messages: Vec<Message>,
+}
+
+// Count serialized bytes without allocating a temporary JSON buffer.
+struct ByteCount<'a>(&'a mut usize);
+
+impl std::io::Write for ByteCount<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        *self.0 += data.len();
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 const MAX_TOOL_CALL_ROUNDS: usize = 5;
 
@@ -146,7 +170,7 @@ pub struct GtpClient {
     http_client: reqwest::Client,
     chat_url: String,
     dalle_url: String,
-    messages: DashMap<i64, Vec<Message>>,
+    messages: DashMap<i64, History>,
     base_rules: Vec<Message>,
 }
 
@@ -298,8 +322,58 @@ impl GtpClient {
 
     fn user_messages(&self, user_id: i64) -> Vec<Message> {
         self.messages
-            .get(&user_id)
-            .map_or_else(|| self.base_rules.clone(), |chat| chat.clone())
+            .retain(|_, history| history.updated.elapsed() < HISTORY_TTL);
+        let mut messages = self.base_rules.clone();
+        if let Some(history) = self.messages.get(&user_id) {
+            messages.extend_from_slice(&history.messages);
+        }
+        messages
+    }
+
+    fn remember(&self, user_id: i64, messages: &[Message]) {
+        let mut history = messages[self.base_rules.len()..].to_vec();
+        // Keep the text of past photo prompts without retaining their bytes.
+        for msg in &mut history {
+            if let Message::User { content } = msg
+                && let Value::Complex(parts) = content
+            {
+                let caption = parts.iter().find_map(|part| match part {
+                    Content::Text { text } => Some(text.clone()),
+                    Content::ImageUrl { .. } => None,
+                });
+                *content =
+                    Value::Plain(caption.unwrap_or_else(|| "[photo]".into()));
+            }
+        }
+
+        // Cut only at user boundaries so tool calls and answers stay together.
+        let mut bytes = 2;
+        let mut start = history.len();
+        let mut turns = 0;
+        for (index, msg) in history.iter().enumerate().rev() {
+            if serde_json::to_writer(&mut ByteCount(&mut bytes), msg).is_err() {
+                break;
+            }
+            bytes += 1;
+            if bytes > HISTORY_BYTES {
+                break;
+            }
+            if matches!(msg, Message::User { .. }) {
+                turns += 1;
+                start = index;
+                if turns == HISTORY_TURNS {
+                    break;
+                }
+            }
+        }
+        history.drain(..start);
+        self.messages.insert(
+            user_id,
+            History {
+                updated: Instant::now(),
+                messages: history,
+            },
+        );
     }
 
     fn model_for(&self, mode: ModelMode) -> &'static str {
@@ -374,7 +448,7 @@ impl GtpClient {
         }
 
         if generated.is_some() {
-            self.messages.insert(user_id, messages.clone());
+            self.remember(user_id, messages);
         }
         Ok(generated.map(CompletionResult::Image))
     }
@@ -411,7 +485,7 @@ impl GtpClient {
         messages.push(Message::Assistant {
             content: Value::Plain(result.clone()),
         });
-        self.messages.insert(user_id, messages.clone());
+        self.remember(user_id, messages);
         CompletionResult::Text(result)
     }
 
@@ -677,6 +751,54 @@ mod tests {
         assert_eq!(text.as_ref(), "This is a test response");
     }
 
+    #[test]
+    fn history_expires_and_keeps_only_bounded_complete_turns() {
+        let client = GtpClient::new(
+            "unused",
+            "fast",
+            "smart",
+            "image",
+            None,
+            None,
+            "voice",
+            "token",
+            "rules".into(),
+        );
+        let mut messages = client.user_messages(7);
+        for _ in 0..HISTORY_TURNS + 2 {
+            messages.push(Message::User {
+                content: Value::Complex(vec![
+                    Content::Text {
+                        text: "caption".into(),
+                    },
+                    Content::ImageUrl {
+                        image_url: Url::new("image-data".into()),
+                    },
+                ]),
+            });
+            messages.push(Message::Assistant {
+                content: Value::Plain("answer".into()),
+            });
+        }
+        client.remember(7, &messages);
+        let saved = client.user_messages(7);
+        assert_eq!(saved.len(), 1 + 2 * HISTORY_TURNS);
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(!json.contains("image-data"));
+        assert!(json.contains("caption"));
+        assert!(json.contains("rules"));
+        messages.push(Message::User {
+            content: Value::Plain("large".into()),
+        });
+        messages.push(Message::Assistant {
+            content: Value::Plain("x".repeat(HISTORY_BYTES).into()),
+        });
+        client.remember(8, &messages);
+        assert_eq!(client.user_messages(8).len(), 1);
+        client.messages.get_mut(&7).unwrap().updated -= HISTORY_TTL;
+        assert_eq!(client.user_messages(7).len(), 1);
+        assert!(!client.messages.contains_key(&7));
+    }
     #[tokio::test]
     async fn test_get_completion_with_empty_choices_returns_error() {
         let mock_server = MockServer::start().await;
