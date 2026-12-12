@@ -160,13 +160,13 @@ pub enum CompletionResult {
 
 #[derive(Debug)]
 pub struct GtpClient {
-    token: &'static str,
-    model: &'static str,
-    voice: &'static str,
-    smart_model: &'static str,
-    image_model: &'static str,
-    image_size: Option<&'static str>,
-    image_moderation: Option<&'static str>,
+    token: String,
+    model: String,
+    voice: String,
+    smart_model: String,
+    image_model: String,
+    image_size: Option<String>,
+    image_moderation: Option<String>,
     http_client: reqwest::Client,
     chat_url: String,
     dalle_url: String,
@@ -176,14 +176,14 @@ pub struct GtpClient {
 
 #[derive(Debug, Serialize, Constructor)]
 struct ImageGenerationRequest<'a> {
-    model: &'static str,
+    model: &'a str,
     prompt: &'a str,
     n: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    size: Option<&'static str>,
+    size: Option<&'a str>,
     quality: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    moderation: Option<&'static str>,
+    moderation: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize, Constructor)]
@@ -233,14 +233,14 @@ fn make_generate_image_tool() -> Tool {
 impl GtpClient {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        api_url: &'static str,
-        model: &'static str,
-        smart_model: &'static str,
-        image_model: &'static str,
-        image_size: Option<&'static str>,
-        image_moderation: Option<&'static str>,
-        voice: &'static str,
-        token: &'static str,
+        api_url: &str,
+        model: impl Into<String>,
+        smart_model: impl Into<String>,
+        image_model: impl Into<String>,
+        image_size: Option<String>,
+        image_moderation: Option<String>,
+        voice: impl Into<String>,
+        token: impl Into<String>,
         base_rules: String,
     ) -> Self {
         let http_client = reqwest::Client::new();
@@ -254,11 +254,11 @@ impl GtpClient {
         };
 
         GtpClient {
-            token,
-            model,
-            voice,
-            smart_model,
-            image_model,
+            token: token.into(),
+            model: model.into(),
+            voice: voice.into(),
+            smart_model: smart_model.into(),
+            image_model: image_model.into(),
             image_size,
             image_moderation,
             http_client,
@@ -428,16 +428,16 @@ impl GtpClient {
         );
     }
 
-    fn model_for(&self, mode: ModelMode) -> &'static str {
+    fn model_for(&self, mode: ModelMode) -> &str {
         match mode {
-            ModelMode::Fast => self.model,
-            ModelMode::Smart => self.smart_model,
+            ModelMode::Fast => &self.model,
+            ModelMode::Smart => &self.smart_model,
         }
     }
 
     async fn request_chat_completion(
         &self,
-        model: &'static str,
+        model: &str,
         messages: &Vec<Message>,
         tools: &Vec<Tool>,
     ) -> Result<Choice> {
@@ -452,7 +452,7 @@ impl GtpClient {
         let response = self
             .http_client
             .post(&self.chat_url)
-            .bearer_auth(self.token)
+            .bearer_auth(&self.token)
             .json(&request_data)
             .send()
             .await?;
@@ -580,20 +580,20 @@ impl GtpClient {
     #[tracing::instrument(skip_all)]
     async fn get_image_internal(&self, prompt: &str) -> Result<Vec<u8>> {
         let dalle_request = ImageGenerationRequest::new(
-            self.image_model,
+            &self.image_model,
             prompt,
             1,
-            self.image_size,
+            self.image_size.as_deref(),
             "high",
-            self.image_moderation,
+            self.image_moderation.as_deref(),
         );
 
-        info!(model = self.image_model, "requesting image generation");
+        info!(model = %self.image_model, "requesting image generation");
 
         let response = self
             .http_client
             .post(&self.dalle_url)
-            .bearer_auth(self.token)
+            .bearer_auth(&self.token)
             .json(&dalle_request)
             .send()
             .await?;
@@ -664,9 +664,9 @@ impl GtpInteractor for GtpClient {
     }
 
     async fn get_audio(&self, prompt: &str) -> Result<Vec<u8>> {
-        let request = AudioSpeechRequest::new("tts-1", prompt, self.voice);
+        let request = AudioSpeechRequest::new("tts-1", prompt, &self.voice);
 
-        let token = self.token;
+        let token = &self.token;
         let response = self
             .http_client
             .post("https://api.openai.com/v1/audio/speech")
@@ -759,16 +759,15 @@ mod tests {
         // Create a client with a custom URL pointing to our mock server
         let http_client = reqwest::Client::new();
 
-        // Format the URLs and convert them to 'static lifetimes
         let chat_url = format!("{}/v1/chat/completions", mock_server.uri());
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
         let client = GtpClient {
-            token: "test-token",
-            model: "test-model",
-            voice: "test-voice",
-            smart_model: "test-smart-model",
-            image_model: "test-image-model",
+            token: "test-token".into(),
+            model: "test-model".into(),
+            voice: "test-voice".into(),
+            smart_model: "test-smart-model".into(),
+            image_model: "test-image-model".into(),
             image_size: None,
             image_moderation: None,
             http_client,
@@ -861,11 +860,11 @@ mod tests {
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
         let client = GtpClient {
-            token: "test-token",
-            model: "test-model",
-            voice: "test-voice",
-            smart_model: "test-smart-model",
-            image_model: "test-image-model",
+            token: "test-token".into(),
+            model: "test-model".into(),
+            voice: "test-voice".into(),
+            smart_model: "test-smart-model".into(),
+            image_model: "test-image-model".into(),
             image_size: None,
             image_moderation: None,
             http_client: reqwest::Client::new(),
@@ -976,13 +975,13 @@ mod tests {
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
         let client = GtpClient {
-            token: "test-token",
-            model: "test-model",
-            voice: "test-voice",
-            smart_model: "test-smart-model",
-            image_model: "test-image-model",
-            image_size: Some("512x512"),
-            image_moderation: Some("low"),
+            token: "test-token".into(),
+            model: "test-model".into(),
+            voice: "test-voice".into(),
+            smart_model: "test-smart-model".into(),
+            image_model: "test-image-model".into(),
+            image_size: Some("512x512".into()),
+            image_moderation: Some("low".into()),
             http_client: reqwest::Client::new(),
             chat_url,
             dalle_url,
@@ -1092,11 +1091,11 @@ mod tests {
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
         let client = GtpClient {
-            token: "test-token",
-            model: "test-model",
-            voice: "test-voice",
-            smart_model: "test-smart-model",
-            image_model: "test-image-model",
+            token: "test-token".into(),
+            model: "test-model".into(),
+            voice: "test-voice".into(),
+            smart_model: "test-smart-model".into(),
+            image_model: "test-image-model".into(),
             image_size: None,
             image_moderation: None,
             http_client: reqwest::Client::new(),
@@ -1170,11 +1169,10 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        // Format the URLs and convert them to 'static lifetimes
         let api_url = format!("{}/v1", mock_server.uri());
 
         let client = GtpClient::new(
-            api_url.leak(),
+            &api_url,
             "test-model",
             "test-smart-model",
             "test-image-model",
@@ -1272,16 +1270,15 @@ mod tests {
         // Create a client with custom URLs
         let http_client = reqwest::Client::new();
 
-        // Format the URLs and convert them to 'static lifetimes
         let chat_url = format!("{}/v1/chat/completions", mock_server.uri());
         let dalle_url = format!("{}/v1/images/generations", mock_server.uri());
 
         let client = GtpClient {
-            token: "test-token",
-            model: "test-model",
-            voice: "test-voice",
-            smart_model: "test-smart-model",
-            image_model: "test-image-model",
+            token: "test-token".into(),
+            model: "test-model".into(),
+            voice: "test-voice".into(),
+            smart_model: "test-smart-model".into(),
+            image_model: "test-image-model".into(),
             image_size: None,
             image_moderation: None,
             http_client,

@@ -23,25 +23,25 @@ const DEFAULT_VOICE_ENABLED: bool = false;
 
 pub struct AppConfig {
     pub tg_token: String,
-    pub gpt_token: &'static str,
-    pub gpt_model: &'static str,
-    pub gpt_smart_model: &'static str,
-    pub gpt_image_model: &'static str,
-    pub gpt_image_size: Option<&'static str>,
-    pub gpt_image_moderation: Option<&'static str>,
+    pub gpt_token: String,
+    pub gpt_model: String,
+    pub gpt_smart_model: String,
+    pub gpt_image_model: String,
+    pub gpt_image_size: Option<String>,
+    pub gpt_image_moderation: Option<String>,
     pub base_rules: String,
     pub private_base_rules: String,
     pub gtp_preamble: String,
-    pub voice: &'static str,
+    pub voice: String,
     pub voice_enabled: bool,
     pub auto_leave_enabled: bool,
-    pub tg_bot_names: Vec<&'static str>,
-    pub dummy_answers: Vec<&'static str>,
+    pub tg_bot_names: Vec<String>,
+    pub dummy_answers: Vec<String>,
     pub tg_bot_allow_chats: Vec<i64>,
-    pub api_url: &'static str,
-    pub private_api_url: &'static str,
-    pub private_model: &'static str,
-    pub private_token: &'static str,
+    pub api_url: String,
+    pub private_api_url: String,
+    pub private_model: String,
+    pub private_token: String,
     pub names_map: HashMap<String, String>,
     pub heartbeat_interval: Option<Duration>,
 }
@@ -55,25 +55,28 @@ fn heartbeat_duration(value: &str) -> Result<Duration> {
 
 impl AppConfig {
     pub async fn from_env() -> Result<Self> {
-        let tg_bot_names =
-            context_env!("BOT_ALIAS").leak().split(',').collect();
-        let dummy_answers =
-            context_env!("DUMMY_ANSWERS").leak().split(',').collect();
+        let tg_bot_names = context_env!("BOT_ALIAS")
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        let dummy_answers = context_env!("DUMMY_ANSWERS")
+            .split(',')
+            .map(str::to_owned)
+            .collect();
 
         let tg_token = context_env!("TG_TOKEN");
-        let gpt_token = context_env!("GPT_TOKEN").leak();
-        let gpt_model = context_env!("GPT_MODEL").leak();
-        let gpt_smart_model = context_env!("GPT_SMART_MODEL").leak();
+        let gpt_token = context_env!("GPT_TOKEN");
+        let gpt_model = context_env!("GPT_MODEL");
+        let gpt_smart_model = context_env!("GPT_SMART_MODEL");
         let gpt_image_model = std::env::var("GPT_IMAGE_MODEL")
-            .map(|s| s.leak() as &'static str)
-            .unwrap_or(DEFAULT_IMAGE_MODEL);
+            .unwrap_or_else(|_| DEFAULT_IMAGE_MODEL.to_owned());
         let gpt_image_size =
             std::env::var("GPT_IMAGE_SIZE").ok().and_then(|size| {
                 let trimmed = size.trim();
                 if trimmed.is_empty() {
                     None
                 } else {
-                    Some(trimmed.to_string().leak() as &'static str)
+                    Some(trimmed.to_string())
                 }
             });
         let gpt_image_moderation = std::env::var("GPT_IMAGE_MODERATION")
@@ -83,7 +86,7 @@ impl AppConfig {
                 if trimmed.is_empty() {
                     None
                 } else {
-                    Some(trimmed.to_string().leak() as &'static str)
+                    Some(trimmed.to_string())
                 }
             });
         let mut base_rules = context_env!("GPT_RULES");
@@ -119,9 +122,7 @@ impl AppConfig {
                 None
             };
 
-        let voice = std::env::var("VOICE")
-            .unwrap_or(DEFAULT_VOICE.to_string())
-            .leak();
+        let voice = std::env::var("VOICE").unwrap_or(DEFAULT_VOICE.to_string());
         let voice_enabled = match std::env::var("VOICE_ENABLED") {
             Ok(v) => v
                 .parse::<bool>()
@@ -139,20 +140,16 @@ impl AppConfig {
         }
 
         let api_url = std::env::var("GPT_CHAT_URL")
-            .map(|s| s.leak() as &'static str)
-            .unwrap_or_else(|_| DEFAULT_API_URL);
+            .unwrap_or_else(|_| DEFAULT_API_URL.to_owned());
 
         let private_api_url = std::env::var("GPT_PRIVATE_CHAT_URL")
-            .map(|s| s.leak() as &'static str)
-            .unwrap_or_else(|_| DEFAULT_API_URL);
+            .unwrap_or_else(|_| DEFAULT_API_URL.to_owned());
 
         let private_model = std::env::var("GPT_PRIVATE_MODEL")
-            .map(|s| s.leak() as &'static str)
-            .unwrap_or(gpt_model);
+            .unwrap_or_else(|_| gpt_model.clone());
 
         let private_token = std::env::var("GPT_PRIVATE_TOKEN")
-            .map(|s| s.leak() as &'static str)
-            .unwrap_or(gpt_token);
+            .unwrap_or_else(|_| gpt_token.clone());
 
         let names_map = context_env!("NAMES_MAP");
         let names_map = serde_json::from_str(&names_map)?;
@@ -209,19 +206,19 @@ impl AppConfig {
         let tg_client = transport(self.tg_token);
 
         let gtp_client = GtpClient::new(
-            self.api_url,
+            &self.api_url,
             self.gpt_model,
-            self.gpt_smart_model,
-            self.gpt_image_model,
-            self.gpt_image_size,
-            self.gpt_image_moderation,
-            self.voice,
+            self.gpt_smart_model.clone(),
+            self.gpt_image_model.clone(),
+            self.gpt_image_size.clone(),
+            self.gpt_image_moderation.clone(),
+            self.voice.clone(),
             self.gpt_token,
             self.base_rules,
         );
 
         let private_gtp_client = GtpClient::new(
-            self.private_api_url,
+            &self.private_api_url,
             self.private_model,
             self.gpt_smart_model,
             self.gpt_image_model,
@@ -265,25 +262,25 @@ mod tests {
     fn make_config() -> AppConfig {
         AppConfig {
             tg_token: "test-tg-token".to_string(),
-            gpt_token: "test-gpt-token",
-            gpt_model: "gpt-4",
-            gpt_smart_model: "gpt-4-turbo",
-            gpt_image_model: "gpt-image-1.5",
+            gpt_token: "test-gpt-token".into(),
+            gpt_model: "gpt-4".into(),
+            gpt_smart_model: "gpt-4-turbo".into(),
+            gpt_image_model: "gpt-image-1.5".into(),
             gpt_image_size: None,
             gpt_image_moderation: None,
             base_rules: "Be helpful.".to_string(),
             private_base_rules: String::new(),
             gtp_preamble: "Hello".to_string(),
-            voice: "onyx",
+            voice: "onyx".into(),
             voice_enabled: false,
             auto_leave_enabled: false,
-            tg_bot_names: vec!["bot"],
-            dummy_answers: vec!["idk"],
+            tg_bot_names: vec!["bot".into()],
+            dummy_answers: vec!["idk".into()],
             tg_bot_allow_chats: vec![1, 2, 3],
-            api_url: "https://api.openai.com/v1",
-            private_api_url: "https://api.openai.com/v1",
-            private_model: "gpt-4",
-            private_token: "test-gpt-token",
+            api_url: "https://api.openai.com/v1".into(),
+            private_api_url: "https://api.openai.com/v1".into(),
+            private_model: "gpt-4".into(),
+            private_token: "test-gpt-token".into(),
             names_map: HashMap::from([(
                 "alice".to_string(),
                 "Alice".to_string(),
