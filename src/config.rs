@@ -18,7 +18,7 @@ macro_rules! context_env {
 
 const DEFAULT_API_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_VOICE: &str = "onyx";
-const DEFAULT_IMAGE_MODEL: &str = "gpt-image-1";
+const DEFAULT_IMAGE_MODEL: &str = "gpt-image-1.5";
 const DEFAULT_VOICE_ENABLED: bool = false;
 
 pub struct AppConfig {
@@ -291,7 +291,7 @@ mod tests {
             gpt_token: "test-gpt-token",
             gpt_model: "gpt-4",
             gpt_smart_model: "gpt-4-turbo",
-            gpt_image_model: "gpt-image-1",
+            gpt_image_model: "gpt-image-1.5",
             gpt_image_size: None,
             gpt_image_moderation: None,
             base_rules: "Be helpful.".to_string(),
