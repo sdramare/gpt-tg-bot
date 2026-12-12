@@ -42,8 +42,8 @@ Optional:
 # OpenAI API base URL override
 GPT_CHAT_URL=https://api.openai.com/v1
 
-# OpenAI image generation model override (default: gpt-image-1)
-GPT_IMAGE_MODEL=gpt-image-1
+# OpenAI image generation model override (default: gpt-image-1.5)
+GPT_IMAGE_MODEL=gpt-image-1.5
 
 # Optional image size for image generation requests.
 # Empty value means the size field is omitted from the request.
