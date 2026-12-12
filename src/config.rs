@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn default_voice_enabled_value() {
-        assert!(!DEFAULT_VOICE_ENABLED);
+        const { assert!(!DEFAULT_VOICE_ENABLED) };
     }
 
     #[test]
