@@ -159,8 +159,6 @@ struct ImageGenerationRequest<'a> {
     quality: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     moderation: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    response_format: Option<&'static str>,
 }
 
 #[derive(Debug, Deserialize, Constructor)]
@@ -447,11 +445,6 @@ impl GtpClient {
 
     #[tracing::instrument(skip_all)]
     async fn get_image_internal(&self, prompt: &str) -> Result<Vec<u8>> {
-        let reponse_format = if self.image_moderation.is_some() {
-            None
-        } else {
-            Some("b64_json")
-        };
         let dalle_request = ImageGenerationRequest::new(
             self.image_model,
             prompt,
@@ -459,7 +452,6 @@ impl GtpClient {
             self.image_size,
             "high",
             self.image_moderation,
-            reponse_format,
         );
 
         info!(model = self.image_model, "requesting image generation");
@@ -781,6 +773,12 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/v1/images/generations"))
+            .and(|req: &wiremock::Request| {
+                req.body_json::<serde_json::Value>()
+                    .unwrap()
+                    .get("response_format")
+                    .is_none()
+            })
             .and(BodyContainsMatcher {
                 expected_content: "\"model\":\"test-image-model\"".to_string(),
             })
@@ -885,6 +883,12 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/v1/images/generations"))
+            .and(|req: &wiremock::Request| {
+                req.body_json::<serde_json::Value>()
+                    .unwrap()
+                    .get("response_format")
+                    .is_none()
+            })
             .and(BodyNotContainsMatcher {
                 unexpected_content: "\"size\"".to_string(),
             })
