@@ -74,6 +74,7 @@ variable "lambda_environment" {
         "BOT_ALIAS",
         "DUMMY_ANSWERS",
         "TG_TOKEN",
+        "TG_WEBHOOK_SECRET",
         "GPT_TOKEN",
         "GPT_MODEL",
         "GPT_SMART_MODEL",

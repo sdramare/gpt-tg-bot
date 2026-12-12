@@ -1,1 +1,7 @@
-POST https://api.telegram.org/bot{{$dotenv TG_TOKEN}}/setWebhook?url={{$dotenv URL}}
+POST https://api.telegram.org/bot{{$dotenv TG_TOKEN}}/setWebhook
+Content-Type: application/json
+
+{
+  "url": "{{$dotenv URL}}",
+  "secret_token": "{{$dotenv TG_WEBHOOK_SECRET}}"
+}

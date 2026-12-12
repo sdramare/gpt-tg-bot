@@ -110,3 +110,11 @@ Console image outputs are printed as `data:image/png;base64,...` URLs.
 ## Deployment
 
 Production target is AWS Lambda via webhook events from Telegram.
+
+### Webhook registration
+
+Generate a random secret with `openssl rand -hex 32`. Set
+`TG_WEBHOOK_SECRET` in the Lambda environment and in the local environment
+used by `setup.http`. Register the webhook with that file before deploying
+the secured handler. Keep the value out of version control. Debug builds
+do not require the webhook secret.
