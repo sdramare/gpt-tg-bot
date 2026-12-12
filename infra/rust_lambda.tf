@@ -244,6 +244,9 @@ resource "aws_lambda_function" "this" {
     variables = merge(
       var.lambda_environment,
       { TG_UPDATE_TABLE = aws_dynamodb_table.updates.name },
+      var.enable_chat_history ? {
+        TG_HISTORY_TABLE = aws_dynamodb_table.chat_history[0].name
+      } : {},
       local.gpt_rules_enabled ? {
         S3_RULES_URI = local.gpt_rules_s3_uri
       } : {}
@@ -271,6 +274,7 @@ resource "aws_lambda_function" "this" {
     aws_iam_role_policy_attachment.lambda_managed,
     aws_iam_role_policy.lambda_s3_rules_readonly,
     aws_iam_role_policy.claim_updates,
+    aws_iam_role_policy.chat_history,
     aws_cloudwatch_log_group.lambda
   ]
 }

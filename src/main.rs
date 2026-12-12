@@ -14,6 +14,7 @@ use crate::gpt_client::GtpClient;
 use crate::message_processor::TgBot;
 use crate::tg_client::{Chat, ConsoleClient, Message, User};
 
+mod chat_history;
 mod config;
 mod event_handler;
 mod gpt_client;
