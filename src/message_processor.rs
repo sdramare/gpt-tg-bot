@@ -417,7 +417,7 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
         chat: &Chat,
         text: String,
         photo_url: String,
-    ) -> anyhow::Result<std::sync::Arc<str>> {
+    ) -> anyhow::Result<CompletionResult> {
         if chat.is_private() && contains_smart_keyword(&text) {
             info!("smart completion");
             self.gtp_client(chat)
@@ -433,12 +433,15 @@ impl<TgClient: TelegramInteractor, GtpClient: GtpInteractor, R: RngExt>
     async fn send_image_response(
         &self,
         chat: &Chat,
-        result: Result<std::sync::Arc<str>, anyhow::Error>,
+        result: Result<CompletionResult, anyhow::Error>,
     ) -> anyhow::Result<()> {
         info!("sending answer to TG");
 
         match result {
-            Ok(result) => {
+            Ok(CompletionResult::Image(bytes)) => {
+                self.tg_client.send_image(chat.id, bytes).await?;
+            }
+            Ok(CompletionResult::Text(result)) => {
                 self.tg_client
                     .send_message(chat.id, &result, "MarkdownV2".into())
                     .await?;
@@ -793,7 +796,9 @@ mod tests {
                 eq("Что на картинке?".to_string()),
                 eq("url".to_string()),
             )
-            .returning(|_, _, _| Ok("Red image".to_string().into()));
+            .returning(|_, _, _| {
+                Ok(CompletionResult::Text("Red image".into()))
+            });
 
         tg_client
             .expect_send_message()
@@ -813,6 +818,32 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[tokio::test]
+    async fn photo_prompt_can_return_an_image() {
+        let mut tg = MockTelegramInteractor::new();
+        tg.expect_get_file_url()
+            .once()
+            .returning(|_| Ok("url".into()));
+        tg.expect_send_image()
+            .with(eq(123), eq(vec![7]))
+            .once()
+            .returning(|_, _| Ok(()));
+        let mut private = MockGtpInteractor::new();
+        private
+            .expect_get_image_smart_completion()
+            .once()
+            .returning(|_, _, _| Ok(CompletionResult::Image(vec![7])));
+        let bot = create_bot(tg, private, MockGtpInteractor::new());
+        let mut message = create_private_message(
+            None,
+            Some(vec![PhotoSize {
+                file_id: "id".into(),
+                file_size: 4,
+            }]),
+        );
+        message.caption = Some("подумай".into());
+        bot.process_message(message).await.unwrap();
+    }
     // Test when the message contains a text with a URL
     #[tokio::test]
     async fn test_process_message_with_url() {
