@@ -69,6 +69,14 @@ VOICE=onyx
 VOICE_ENABLED=true
 ```
 
+## Duplicate delivery
+
+Terraform provides `TG_UPDATE_TABLE` for Lambda. A conditional DynamoDB
+write claims an update for 24 hours before processing. Only IDs and expiry
+times are stored. Storage failures return HTTP 503. After a successful
+claim the bot favors avoiding duplicate replies over retrying failed work.
+Local debug modes do not require DynamoDB.
+
 ## Run
 
 ```bash

@@ -243,6 +243,7 @@ resource "aws_lambda_function" "this" {
   environment {
     variables = merge(
       var.lambda_environment,
+      { TG_UPDATE_TABLE = aws_dynamodb_table.updates.name },
       local.gpt_rules_enabled ? {
         S3_RULES_URI = local.gpt_rules_s3_uri
       } : {}
@@ -269,6 +270,7 @@ resource "aws_lambda_function" "this" {
   depends_on = [
     aws_iam_role_policy_attachment.lambda_managed,
     aws_iam_role_policy.lambda_s3_rules_readonly,
+    aws_iam_role_policy.claim_updates,
     aws_cloudwatch_log_group.lambda
   ]
 }
