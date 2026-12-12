@@ -34,6 +34,7 @@ pub struct AppConfig {
     pub gtp_preamble: String,
     pub voice: &'static str,
     pub voice_enabled: bool,
+    pub auto_leave_enabled: bool,
     pub tg_bot_names: Vec<&'static str>,
     pub dummy_answers: Vec<&'static str>,
     pub tg_bot_allow_chats: Vec<i64>,
@@ -169,6 +170,12 @@ impl AppConfig {
             gtp_preamble,
             voice,
             voice_enabled,
+            auto_leave_enabled: std::env::var("AUTO_LEAVE_ENABLED")
+                .ok()
+                .map(|value| value.parse::<bool>())
+                .transpose()
+                .context("AUTO_LEAVE_ENABLED must be true or false")?
+                .unwrap_or(false),
             tg_bot_names,
             dummy_answers,
             tg_bot_allow_chats,
@@ -238,6 +245,7 @@ impl AppConfig {
             config.message_delay = heartbeat_interval;
         }
         config.voice_enabled = self.voice_enabled;
+        config.auto_leave_enabled = self.auto_leave_enabled;
 
         TgBot::new(gtp_client, private_gtp_client, tg_client, config, rand::rng)
     }
@@ -268,6 +276,7 @@ mod tests {
             gtp_preamble: "Hello".to_string(),
             voice: "onyx",
             voice_enabled: false,
+            auto_leave_enabled: false,
             tg_bot_names: vec!["bot"],
             dummy_answers: vec!["idk"],
             tg_bot_allow_chats: vec![1, 2, 3],
